@@ -16,7 +16,7 @@ from pydantic import Field, StringConstraints
 from app import app_settings, collection_packs, opml, secretbox, webhooks
 from app.api.common import HttpUrlStr, Keyword, Name, StrictModel, not_found
 from app.config import get_settings
-from app.db import get_db
+from app.db import get_db, placeholders
 from app.rules import KEV_CATEGORIES, apply_rules
 from app.scheduler import scheduler
 from app.security import Principal, audit, rate_limit, require_admin, require_read, require_write
@@ -189,32 +189,51 @@ def apply_rule_to_existing(rule_id: int, _: Principal = Depends(require_write)) 
     return {"scanned": scanned, "newly_filed": after - before}
 
 
+def _feed_for(db: sqlite3.Connection, spec: collection_packs.RuleSpec) -> int | None:
+    """The followed feed a ``feed_url`` rule is limited to (None = not followed, so the rule is not created)."""
+    url = spec.get("feed_url")
+    if not url:
+        return None
+    row = db.execute("SELECT id FROM feeds WHERE url = ? OR url = ? ORDER BY id LIMIT 1", (url, url.rstrip("/"))).fetchone()
+    return int(row["id"]) if row else None
+
+
+def _install_collection(db: sqlite3.Connection, coll: collection_packs.CollectionSpec) -> tuple[list[int], int]:
+    created = db.execute("INSERT OR IGNORE INTO tags (name, color) VALUES (?, ?)", (coll["name"], coll["color"])).rowcount
+    tag_id = db.execute("SELECT id FROM tags WHERE name = ?", (coll["name"],)).fetchone()["id"]
+    new_rule_ids: list[int] = []
+    for index, spec in enumerate(coll["rules"]):
+        name = collection_packs.rule_name(coll["name"], index)
+        if db.execute("SELECT 1 FROM rules WHERE name = ?", (name,)).fetchone():
+            continue
+        feed_id = _feed_for(db, spec)
+        if spec.get("feed_url") and feed_id is None:
+            continue  # that source isn't followed here
+        folder_id = None
+        if spec.get("folder"):
+            db.execute("INSERT OR IGNORE INTO folders (name) VALUES (?)", (spec["folder"],))
+            folder_id = db.execute("SELECT id FROM folders WHERE name = ?", (spec["folder"],)).fetchone()["id"]
+        match_in, opening_only = _stored_match(spec.get("match_in", "title_content"))
+        cur = db.execute(
+            "INSERT INTO rules (name, keywords, exclude_keywords, require_keywords, match_in, folder_id, feed_id, tag_id, "
+            "cve_severity, cve_owasp, keywords_in_title, position, cve_category, opening_only) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (name, json.dumps(spec.get("keywords", [])), json.dumps(spec.get("exclude", [])),
+             json.dumps(spec.get("require", [])), match_in, folder_id, feed_id, tag_id,
+             spec.get("cve_severity"), spec.get("cve_owasp"), int(spec.get("title_keywords", False)), 1000,
+             spec.get("cve_category"), opening_only),
+        )
+        new_rule_ids.append(int(cur.lastrowid))
+    return new_rule_ids, created
+
+
 def _install_pack(db: sqlite3.Connection, pack: collection_packs.Pack) -> tuple[list[int], int]:
     """Create the pack's collections and rules; existing ones (same name) are left untouched."""
     new_rule_ids: list[int] = []
     created_tags = 0
     for coll in pack["collections"]:
-        created_tags += db.execute("INSERT OR IGNORE INTO tags (name, color) VALUES (?, ?)",
-                                   (coll["name"], coll["color"])).rowcount
-        tag_id = db.execute("SELECT id FROM tags WHERE name = ?", (coll["name"],)).fetchone()["id"]
-        for index, spec in enumerate(coll["rules"]):
-            name = collection_packs.rule_name(coll["name"], index)
-            if db.execute("SELECT 1 FROM rules WHERE name = ?", (name,)).fetchone():
-                continue
-            folder_id = None
-            if spec.get("folder"):
-                db.execute("INSERT OR IGNORE INTO folders (name) VALUES (?)", (spec["folder"],))
-                folder_id = db.execute("SELECT id FROM folders WHERE name = ?", (spec["folder"],)).fetchone()["id"]
-            match_in, opening_only = _stored_match(spec.get("match_in", "title_content"))
-            cur = db.execute(
-                "INSERT INTO rules (name, keywords, exclude_keywords, require_keywords, match_in, folder_id, tag_id, "
-                "cve_severity, cve_owasp, keywords_in_title, position, cve_category, opening_only) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (name, json.dumps(spec.get("keywords", [])), json.dumps(spec.get("exclude", [])),
-                 json.dumps(spec.get("require", [])), match_in, folder_id, tag_id,
-                 spec.get("cve_severity"), spec.get("cve_owasp"), int(spec.get("title_keywords", False)), 1000,
-                 spec.get("cve_category"), opening_only),
-            )
-            new_rule_ids.append(int(cur.lastrowid))
+        ids, created = _install_collection(db, coll)
+        new_rule_ids += ids
+        created_tags += created
     return new_rule_ids, created_tags
 
 
@@ -269,11 +288,29 @@ def upgrade_pack_rules() -> dict:
                     (extra, json.dumps(espec.get("keywords", [])), json.dumps(espec.get("exclude", [])),
                      json.dumps(espec.get("require", [])), emi, row["tag_id"], int(espec.get("title_keywords", False)),
                      row["position"], eoo, row["enabled"])).lastrowid))
+        added: list[collection_packs.CollectionSpec] = []
+        for slug, name in collection_packs.ADDED_COLLECTIONS:
+            pack = collection_packs.PACK_BY_SLUG[slug]
+            others = [c["name"] for c in pack["collections"] if c["name"] != name]
+            has_pack = db.execute(f"SELECT 1 FROM tags WHERE name IN ({placeholders(len(others))}) LIMIT 1", others).fetchone()
+            if has_pack and not db.execute("SELECT 1 FROM tags WHERE name = ?", (name,)).fetchone():
+                added.append(next(c for c in pack["collections"] if c["name"] == name))
+        for coll in added:
+            changed += _install_collection(db, coll)[0]
+        new_categories = {s["cve_category"] for c in added for s in c["rules"] if s.get("cve_category")}
+        unclassified = [slug for slug in new_categories if not db.execute(
+            "SELECT 1 FROM cve_category_map m JOIN cve_categories k ON k.id = m.category_id WHERE k.slug = ? LIMIT 1",
+            (slug,)).fetchone()]
         set_state(db, "pack_rules_rev", collection_packs.PACK_RULES_REV)
+    if unclassified:  # a category seeded at this start: classify the stored CVEs before filing by it
+        from app import cve_classify
+
+        cve_classify.reclassify_all()
     removed = refile_tags(sorted(tags)) if tags else 0
     if changed:
         _backfill_rules(changed)
-    log.info("Collection rules upgraded: %d rules, %d filings no longer matched", len(changed), removed)
+    log.info("Collection rules upgraded: %d rules (%d new collections), %d filings no longer matched",
+             len(changed), len(added), removed)
     return {"upgraded": len(changed), "removed": removed}
 
 
@@ -284,8 +321,12 @@ def list_packs(_: Principal = Depends(require_read)) -> dict:
         names = {r[0].lower() for r in db.execute("SELECT name FROM tags")}
         rule_names = {r[0] for r in db.execute("SELECT name FROM rules")}
     packs = []
+    with get_db() as db:
+        followed = {s["feed_url"] for p in collection_packs.PACKS for c in p["collections"] for s in c["rules"]
+                    if s.get("feed_url") and _feed_for(db, s) is not None}
     for p in collection_packs.PACKS:
-        wanted = [collection_packs.rule_name(c["name"], i) for c in p["collections"] for i in range(len(c["rules"]))]
+        wanted = [collection_packs.rule_name(c["name"], i) for c in p["collections"] for i, s in enumerate(c["rules"])
+                  if not s.get("feed_url") or s["feed_url"] in followed]  # a source you don't follow isn't "missing"
         packs.append({"slug": p["slug"], "title": p["title"], "description": p["description"],
                       "collections": [c["name"] for c in p["collections"]],
                       "installed": sum(1 for c in p["collections"] if c["name"].lower() in names),

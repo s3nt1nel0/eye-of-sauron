@@ -779,7 +779,8 @@ CREATE TABLE IF NOT EXISTS resources (
     last_opened   INTEGER,
     bookmarked_at INTEGER,
     added_at      INTEGER NOT NULL,
-    updated_at    INTEGER NOT NULL
+    updated_at    INTEGER NOT NULL,
+    folders_manual INTEGER NOT NULL DEFAULT 0    -- you put it in its folders yourself: Sort again leaves its folders alone
 );
 CREATE INDEX IF NOT EXISTS idx_resources_kind ON resources(kind);
 CREATE TABLE IF NOT EXISTS resource_categories (
@@ -834,6 +835,13 @@ CREATE TABLE IF NOT EXISTS resource_folder_repos (
     PRIMARY KEY (folder_id, full_name)
 );
 CREATE INDEX IF NOT EXISTS idx_resource_folder_repos_name ON resource_folder_repos(full_name);
+CREATE TABLE IF NOT EXISTS resource_repo_meta (      -- a repo as Resources keeps it, by name (survives remove + add back)
+    full_name  TEXT PRIMARY KEY COLLATE NOCASE,
+    summary    TEXT NOT NULL DEFAULT '',             -- what it's for (your words; GitHub's description stays in repos)
+    notes      TEXT NOT NULL DEFAULT '',
+    keep       INTEGER NOT NULL DEFAULT 0,           -- you put it in its folders yourself: Sort again leaves them alone
+    updated_at INTEGER NOT NULL
+);
 """
 
 _db_path: Path | None = None
@@ -989,6 +997,15 @@ def _migrate(conn: sqlite3.Connection) -> None:
     resource_columns = {row[1] for row in conn.execute("PRAGMA table_info(resources)")}
     if resource_columns and "summary" not in resource_columns:  # Resources: what it's for + what you get out of it
         conn.execute("ALTER TABLE resources ADD COLUMN summary TEXT NOT NULL DEFAULT ''")
+    if resource_columns and "folders_manual" not in resource_columns:  # Resources: folders you chose yourself
+        conn.execute("ALTER TABLE resources ADD COLUMN folders_manual INTEGER NOT NULL DEFAULT 0")
+    if not conn.execute("SELECT 1 FROM sync_state WHERE key = 'resource_folders_kept_seeded'").fetchone():
+        # once: everything already in a folder counts as placed by you (the app never recorded who put it there)
+        conn.execute("UPDATE resources SET folders_manual = 1 WHERE id IN (SELECT resource_id FROM resource_folder_items)")
+        conn.execute("INSERT OR IGNORE INTO resource_repo_meta (full_name, keep, updated_at) "
+                     "SELECT DISTINCT full_name, 1, CAST(strftime('%s', 'now') AS INTEGER) FROM resource_folder_repos")
+        conn.execute("UPDATE resource_repo_meta SET keep = 1 WHERE full_name IN (SELECT full_name FROM resource_folder_repos)")
+        conn.execute("INSERT OR REPLACE INTO sync_state (key, value) VALUES ('resource_folders_kept_seeded', '1')")
     from app import video_links  # one stored copy per video: fold old duplicates, then videos.video_id is UNIQUE
 
     merged = video_links.ensure_unique(conn)

@@ -7,16 +7,20 @@ browser's bookmark export (or pasted) and sorted into categories (offensive, def
 * Bookmark files are parsed with the standard-library HTML parser (no scripts, entities not expanded, size-capped).
   Only http / https links are kept; credentials in links are dropped; text is stored without markup.
 * Nothing here makes an outbound request: titles come from the bookmark, or from the address when there is none.
+* A GitHub repo's own address (github.com/<owner>/<repo>) isn't stored as a website: it is queued in 📦 Repos (the
+  Repos background sync fills it in) and linked to the topics it fits, so it shows under them as a repo.
+  Pages inside a repo (a file, a wiki page, a release) and profiles stay ordinary links.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from app import netguard
+from app import github, netguard
 from app.db import now
 from app.sanitize import to_text
 
@@ -394,7 +398,7 @@ def store(db, items: list[dict[str, Any]], cats: dict[str, int], category_id: in
     folders that fit them best (suggest_folders). ``pages``: what each page says about itself (page_info), used for the
     title, the sorting and the starter "what it's for"."""
     have = {url_key(r[0]): r[1] for r in db.execute("SELECT url, id FROM resources")}
-    results, added, dupes, invalid, placed = [], 0, 0, 0, 0
+    results, added, dupes, invalid, placed, repos = [], 0, 0, 0, 0, 0
     fcache: dict[str, int] = {}
     index = _folder_index(db) if auto_file and not target_folder else None
     t = now()
@@ -405,11 +409,39 @@ def store(db, items: list[dict[str, Any]], cats: dict[str, int], category_id: in
             invalid += 1
             results.append({"line": label[:300], "status": "invalid", "detail": "No http(s) link on this line."})
             continue
+        full = repo_of(url)
+        if full:                                             # 📦 a GitHub repo: goes to Repos, linked to its topics
+            info = (pages or {}).get(url) or {}
+            typed = (it.get("title") or "").strip()
+            title = typed if typed and typed != url else info.get("title") or full
+            desc = info.get("description", "")
+            keys, _kind = classify(f"{title} {desc}".strip(), url, to_text(it.get("trail") or "", 500))
+            state = queue_repo(db, full, url[:500])
+            fids: list[int] = []
+            if folders:
+                fid = folder_for(db, to_text(it.get("trail") or "", 500), fcache)
+                if fid:
+                    fids.append(fid)
+            if target_folder:
+                fids.append(target_folder)
+            elif auto_file and index is not None:
+                fids += suggest_folders(db, title, url, "repo", desc, keys, index)
+            fids = list(dict.fromkeys(fids))
+            db.executemany("INSERT OR IGNORE INTO resource_folder_repos (folder_id, full_name, added_at) VALUES (?, ?, ?)",
+                           [(f, full, t) for f in fids])
+            if target_folder:
+                keep_repos(db, [full])
+            repos += 1
+            results.append({"line": label[:300], "status": "repo", "repo": full, "repo_state": state,
+                            "folders": [" › ".join(_path_of(db, f)) for f in fids]})
+            continue
         key = url_key(url)
         if key in have:
             dupes += 1
             if target_folder and place(db, target_folder, have[key]):
                 placed += 1
+            if target_folder:
+                keep_links(db, [have[key]])
             if folders:
                 fid = folder_for(db, it.get("trail") or "", fcache)
                 if fid and place(db, fid, have[key]):
@@ -440,6 +472,7 @@ def store(db, items: list[dict[str, Any]], cats: dict[str, int], category_id: in
             if place(db, target_folder, rid):
                 placed += 1
             filed.append(target_folder)
+            keep_links(db, [rid])
         elif auto_file and index is not None:
             for fid in suggest_folders(db, title, url, kind, desc, keys, index):
                 if place(db, fid, rid):
@@ -451,7 +484,57 @@ def store(db, items: list[dict[str, Any]], cats: dict[str, int], category_id: in
                        (default_summary(title, host_of(url), kind, names[0] if names else "", desc), rid))
         results.append({"line": label[:300], "status": "added", "id": rid, "title": title, "kind": kind, "categories": cids, "folders": names})
     return {"added": added, "duplicates": dupes, "skipped": dupes + invalid, "invalid": invalid, "placed": placed,
-            "folders_made": len(set(fcache.values())), "results": results}
+            "folders_made": len(set(fcache.values())), "repos": repos,
+            "repos_queued": sum(1 for r in results if r.get("repo_state") == "queued"), "results": results}
+
+
+# ============================================================================ 📦 GitHub repos → Repos
+def repo_of(url: str) -> str | None:
+    """``owner/repo`` when the address is a GitHub repo's own page (github.com/<owner>/<repo>, optionally /tree/<branch>,
+    ?tab=…, #readme); None for anything else - a file, wiki page or release inside a repo, a profile, a topic, GitHub
+    Pages sites and other hosts stay ordinary links."""
+    parts = urlsplit(url or "")
+    if (parts.hostname or "").lower() not in ("github.com", "www.github.com"):
+        return None
+    segs = [s for s in parts.path.split("/") if s]
+    if not (len(segs) == 2 or (len(segs) == 4 and segs[2] == "tree")):
+        return None
+    try:
+        parsed = github.parse_input(f"https://github.com/{segs[0]}/{segs[1]}")
+    except github.GitHubError:
+        return None
+    return parsed[1] if parsed[0] == "repo" else None
+
+
+def heal_repo_names(db) -> int:
+    """A repo GitHub renamed (or spells differently) is stored by Repos under its new name once the queued source is
+    filled in; move topic links still under the old name to it (found through the source's pasted address)."""
+    gone = [r[0] for r in db.execute("SELECT DISTINCT l.full_name FROM resource_folder_repos l "
+                                     "WHERE NOT EXISTS (SELECT 1 FROM repos p WHERE p.full_name = l.full_name)")]
+    if not gone:
+        return 0
+    want = {g.lower(): g for g in gone}
+    moved = 0
+    for value, origin in db.execute("SELECT s.value, s.origin FROM repo_sources s JOIN repos p ON p.full_name = s.value "
+                                    "WHERE s.kind = 'repo' AND s.origin IS NOT NULL").fetchall():
+        old = want.get((repo_of(clean_url(origin) or "") or "").lower())
+        if old and old.lower() != value.lower():
+            db.execute("UPDATE OR IGNORE resource_folder_repos SET full_name = ? WHERE full_name = ?", (value, old))
+            db.execute("DELETE FROM resource_folder_repos WHERE full_name = ?", (old,))   # already linked under the new name
+            moved += 1
+    return moved
+
+
+def queue_repo(db, full_name: str, origin: str) -> str:
+    """Follow a repo in 📦 Repos the way its ＋ Add does: a queued source the Repos background sync checks and fills in
+    (no GitHub request here). "queued", "exists" (already followed as a repo) or "full" (the Repos source limit)."""
+    if db.execute("SELECT 1 FROM repo_sources WHERE kind = 'repo' AND value = ?", (full_name,)).fetchone():
+        return "exists"
+    if db.execute("SELECT COUNT(*) FROM repo_sources").fetchone()[0] >= github.MAX_SOURCES:
+        return "full"
+    db.execute("INSERT INTO repo_sources (kind, value, title, created_at, next_fetch, origin) VALUES ('repo', ?, ?, ?, NULL, ?)",
+               (full_name, full_name, now(), to_text(origin, 500)))
+    return "queued"
 
 
 # ============================================================================ 📖 read a page + 🗂 file it into topics
@@ -607,6 +690,130 @@ def _path_of(db, fid: int) -> list[str]:
         out.append(row[1])
         fid = row[0]
     return list(reversed(out))
+
+
+def keep_links(db, ids: list[int], keep: bool = True) -> None:
+    """You put these links in their folders yourself (or, keep=False, let Sort again file them)."""
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        db.execute(f"UPDATE resources SET folders_manual = ? WHERE id IN ({','.join('?' * len(chunk))})", [int(keep), *chunk])  # nosec B608
+
+
+def keep_repos(db, names: list[str], keep: bool = True) -> None:
+    """The same for repos (by name, like their folder links)."""
+    t = now()
+    for name in dict.fromkeys(names):
+        db.execute("INSERT INTO resource_repo_meta (full_name, keep, updated_at) VALUES (?, ?, ?) "
+                   "ON CONFLICT(full_name) DO UPDATE SET keep = excluded.keep, updated_at = excluded.updated_at", (name, int(keep), t))
+
+
+_FILED = re.compile(r"\s*\(?Filed under [^.]*\.\)?", re.I)
+
+
+def plan_sort(db) -> dict[str, Any]:
+    """What Sort again would do with folders: every link and repo you didn't place yourself goes to the topic folders that
+    fit it best (suggest_folders - same website, folder names in its words, its categories and type). Nothing that fits
+    = it stays where it is. Reads only; apply_sort() makes the changes."""
+    ix = _folder_index(db)
+    cats = {r[0]: r[1] for r in db.execute("SELECT id, key FROM resource_categories WHERE key IS NOT NULL")}
+    cat_of: dict[int, list[str]] = {}
+    for rid, cid in db.execute("SELECT resource_id, category_id FROM resource_category_items"):
+        if cid in cats:
+            cat_of.setdefault(rid, []).append(cats[cid])
+    places: dict[int, list[int]] = {}
+    for rid, fid in db.execute("SELECT resource_id, folder_id FROM resource_folder_items"):
+        places.setdefault(rid, []).append(fid)
+    links, repos = [], []
+    kept_links = db.execute("SELECT COUNT(*) FROM resources WHERE folders_manual = 1").fetchone()[0]
+    for r in db.execute("SELECT id, url, title, trail, kind, summary, manual FROM resources WHERE folders_manual = 0").fetchall():
+        if r["manual"]:
+            keys, kind = cat_of.get(r["id"], []), r["kind"]
+        else:
+            keys, kind = classify(r["title"], r["url"], r["trail"])
+        want = suggest_folders(db, r["title"], r["url"], kind, _FILED.sub("", r["summary"] or ""), keys, ix)
+        have = places.get(r["id"], [])
+        if want and set(want) != set(have):
+            links.append({"id": r["id"], "title": r["title"], "from": have, "to": want})
+    kept_repos = 0
+    has_repos = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'repos'").fetchone() is not None
+    if has_repos:
+        kept = {r[0].lower() for r in db.execute("SELECT full_name FROM resource_repo_meta WHERE keep = 1")}
+        rplaces: dict[str, list[int]] = {}
+        for fid, name in db.execute("SELECT folder_id, full_name FROM resource_folder_repos"):
+            rplaces.setdefault(name.lower(), []).append(fid)
+        for r in db.execute("SELECT full_name, kind, description, url FROM repos").fetchall():
+            name = r["full_name"]
+            if name.lower() in kept:
+                kept_repos += 1
+                continue
+            desc = (r["description"] or "").split("\n", 1)[0]
+            url = r["url"] or f"https://github.com/{name}"
+            is_repo = (r["kind"] or "repo") == "repo"
+            title = name if is_repo else f"{desc or name} · {re.sub(r'^https?://', '', url)[:120]}"   # gists / docs: title + address
+            keys, _kind = classify(f"{name if is_repo else ''} {desc}".strip(), url)
+            words = name.split("/")[-1].replace("-", " ").replace("_", " ") if is_repo else desc
+            want = suggest_folders(db, words, url, "repo", desc, keys, ix)
+            have = rplaces.get(name.lower(), [])
+            if want and set(want) != set(have):
+                repos.append({"name": name, "title": title, "from": have, "to": want})
+    path = lambda fid: " › ".join(ix["paths"].get(fid, []))  # noqa: E731
+    examples = [{"type": "link", "title": x["title"], "from": [path(f) for f in x["from"]], "to": [path(f) for f in x["to"]]} for x in links[:12]]
+    examples += [{"type": "repo", "title": x["title"], "from": [path(f) for f in x["from"]], "to": [path(f) for f in x["to"]]} for x in repos[:8]]
+    return {"links": links, "repos": repos, "kept_links": kept_links, "kept_repos": kept_repos, "examples": examples}
+
+
+UNDO_KEY = "resource_sort_undo"
+
+
+def apply_sort(db, plan: dict[str, Any]) -> dict[str, int]:
+    """Make the folder changes of plan_sort(); what each moved link / repo was in before is saved for undo_sort()."""
+    undo = {"at": now(), "links": {str(x["id"]): x["from"] for x in plan["links"]}, "repos": {x["name"]: x["from"] for x in plan["repos"]}}
+    for x in plan["links"]:
+        db.execute("DELETE FROM resource_folder_items WHERE resource_id = ?", (x["id"],))
+        for fid in x["to"]:
+            place(db, fid, x["id"])
+    t = now()
+    for x in plan["repos"]:
+        db.execute("DELETE FROM resource_folder_repos WHERE full_name = ?", (x["name"],))
+        db.executemany("INSERT OR IGNORE INTO resource_folder_repos (folder_id, full_name, added_at) VALUES (?, ?, ?)",
+                       [(f, x["name"], t) for f in x["to"]])
+    if plan["links"] or plan["repos"]:
+        db.execute("INSERT OR REPLACE INTO sync_state (key, value) VALUES (?, ?)", (UNDO_KEY, json.dumps(undo)))
+    return {"links_moved": len(plan["links"]), "repos_moved": len(plan["repos"])}
+
+
+def last_sort(db) -> int | None:
+    row = db.execute("SELECT value FROM sync_state WHERE key = ?", (UNDO_KEY,)).fetchone()
+    try:
+        return int(json.loads(row[0])["at"]) if row else None
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def undo_sort(db) -> dict[str, int]:
+    """Put back the folders the last Sort again changed (folders deleted since are skipped)."""
+    row = db.execute("SELECT value FROM sync_state WHERE key = ?", (UNDO_KEY,)).fetchone()
+    if not row:
+        return {"links": 0, "repos": 0}
+    data = json.loads(row[0])
+    folders = {r[0] for r in db.execute("SELECT id FROM resource_folders")}
+    links = repos = 0
+    for rid, fids in data.get("links", {}).items():
+        if not db.execute("SELECT 1 FROM resources WHERE id = ?", (int(rid),)).fetchone():
+            continue
+        db.execute("DELETE FROM resource_folder_items WHERE resource_id = ?", (int(rid),))
+        for fid in fids:
+            if fid in folders:
+                place(db, fid, int(rid))
+        links += 1
+    t = now()
+    for name, fids in data.get("repos", {}).items():
+        db.execute("DELETE FROM resource_folder_repos WHERE full_name = ?", (name,))
+        db.executemany("INSERT OR IGNORE INTO resource_folder_repos (folder_id, full_name, added_at) VALUES (?, ?, ?)",
+                       [(f, name, t) for f in fids if f in folders])
+        repos += 1
+    db.execute("DELETE FROM sync_state WHERE key = ?", (UNDO_KEY,))
+    return {"links": links, "repos": repos}
 
 
 def reclassify(db) -> int:

@@ -65,7 +65,7 @@
 
     /** A 📦 repo from the Repos tab: opens on GitHub (or wherever it lives) in a new tab. */
     repoLink(rp, cls = "res-tree-title") {
-      return h("a", { href: safeUrl(rp.url), target: "_blank", rel: "noopener noreferrer", class: cls, title: rp.description || rp.url, text: `📦 ${rp.title}` });
+      return h("a", { href: safeUrl(rp.url), target: "_blank", rel: "noopener noreferrer", class: cls, title: rp.summary || rp.description || rp.url, text: `📦 ${rp.title}` });
     },
     /** Opening a link counts it (for Recently opened / Most opened) and opens it in a new tab. */
     link(r, cls = "res-title") {
@@ -78,9 +78,26 @@
       const el = $("#resourcesView");
       const f = this.filters;
       const m = this.meta;
-      const search = h("input", { type: "search", placeholder: "Find any resource: title, address, notes, folder…", maxlength: 200, value: f.q, "aria-label": "Search resources" });
+      const shown = this.shownView();
+      const inRepos = shown === "repos" && Boolean(FW.repos);
+      const listView = shown === "list";
+      if (inRepos && this.reposQuery) {                     // "Show them in 📦 Repos" / Ctrl+Enter: open on that search
+        Object.assign(FW.repos.filters, { q: this.reposQuery, view: "grid" });
+        if (FW.repos.save) FW.repos.save();
+        this.reposQuery = null;
+      }
+      // one search box: in 📦 Repos it searches the repos there; anywhere else it lists every matching link and repo
+      const search = h("input", { type: "search", maxlength: 200,
+        placeholder: inRepos ? "Search repos: names, descriptions, GitHub topics…" : "Find any link or repo: title, address, notes, folder…",
+        value: inRepos ? FW.repos.filters.q || "" : f.q, "aria-label": inRepos ? "Search repos" : "Search links and repos" });
       let timer = null;
-      search.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => { this.set({ q: search.value.trim(), view: search.value.trim() ? "list" : f.view }, false); }, 300); });
+      search.addEventListener("input", () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          const q = search.value.trim();
+          if (inRepos) FW.repos.setQuery(q); else this.set({ q, view: q ? "list" : f.view }, false);
+        }, 300);
+      });
       const select = (label, options, value, onchange) => h("select", { "aria-label": label, onchange: (e) => onchange(e.target.value) },
         options.map(([v, l]) => h("option", { value: String(v), text: l, selected: String(value) === String(v) })));
       const kinds = [["", "All types"], ["training", `🎓 Training (${(m.training || 0).toLocaleString()})`],
@@ -91,48 +108,59 @@
       if (this.folderFilter && f.view === "list") chips.push(h("button", { type: "button", class: "btn small repo-chip-on", text: `📁 ${this.tree ? this.folderPath(this.folderFilter) : "a folder"} ✕`,
         onclick: () => { this.folderFilter = null; this.renderShell(); this.reload(); } }));
       const anyFilter = f.q || f.kind || f.training || f.status || f.favourite || f.category_id !== "";
-      const quick = [...m.favourites.map((r) => ({ r, star: true })), ...m.recent.filter((r) => !r.favourite).map((r) => ({ r, star: false }))].slice(0, 24);
+      // ＋ and ⚙ are small menus: one place to add anything, one for the occasional tidy-up jobs
+      const menu = (cls, summary, items) => h("details", { class: `repo-folder-menu res-add-menu res-top-menu ${cls}` },
+        h("summary", summary),
+        h("div", { class: "repo-folder-menu-list", role: "menu" }, items.filter(Boolean).map(([text, title, run]) =>
+          h("button", { type: "button", class: "btn small", role: "menuitem", text, title,
+            onclick: (e) => { e.currentTarget.closest("details").open = false; run(); } }))));
+      const plus = menu("res-plus", { class: "btn small primary lib-add-plus", text: "＋", title: "Add links, GitHub repos or your bookmarks", "aria-label": "Add links, repos or bookmarks" }, [
+        ["🔗 Links or GitHub repo links…", "Paste addresses, one per line - websites become links, GitHub repo addresses go to 📦 Repos", () => this.openAdd(null)],
+        FW.repos ? ["📦 From GitHub: owners, topics, stars, gists…", "Follow a GitHub owner, a topic or someone's stars, add gists, or add repos with their GitHub options", () => this.openGitHubAdd()] : null,
+        ["⇪ Import a bookmarks file…", "Your browser's bookmark export (HTML)", () => this.openImport()],
+      ]);
+      const gear = menu("res-gear", { id: "resGearBtn", class: "btn small", text: "⚙", title: "Sort again, categories, GitHub sources and token", "aria-label": "More: sort again, categories, GitHub sources" }, [
+        ["↻ Sort again…", "Sort categories again and file every link and repo you didn't place yourself into the folders that fit (shows what moves first)", () => this.openSortAgain()],
+        ["🗂 Categories…", "Rename, recolour, reorder, add or delete categories", () => this.openCategories()],
+        FW.repos ? ["📦 GitHub sources & token…", "What you added from GitHub, check now, remove, and the optional GitHub token", () => this.openGitHubSources()] : null,
+      ]);
+      const hasFilterRow = listView || inRepos;
       fill(el,
-        h("div", { class: "studio-header lib-header" },
-          h("h2", { text: "🔗 Resources" }),
-          h("button", { type: "button", class: "btn small primary lib-add-plus", text: "＋", title: "Add links", "aria-label": "Add links", onclick: () => this.openAdd(null) }),
-          h("button", { type: "button", class: "btn small", text: "⇪ Import bookmarks", title: "Import your browser's bookmark export (HTML)", onclick: () => this.openImport() }),
-          search,
-          select("Type", kinds, kindValue, (v) => this.set(v === "training" ? { training: true, kind: "", view: "list" } : { training: false, kind: v, view: v ? "list" : f.view })),
-          select("Status", STATUS, f.status, (v) => this.set({ status: v, view: v ? "list" : f.view })),
-          select("Sort", SORTS, f.sort, (v) => this.set({ sort: v }, false)),
-          h("button", { type: "button", class: "btn small", text: "⚙ Categories", title: "Rename, recolour, reorder, add or delete categories", onclick: () => this.openCategories() })),
-        h("div", { class: "res-views lib-pad", role: "tablist", "aria-label": "How to show your links" },
+        h("div", { class: `studio-header lib-header res-head${hasFilterRow ? "" : " res-nofilters"}` },
+          h("h2", { text: "🔗 Resources" }), plus, search, gear),
+        h("div", { class: "res-views lib-pad", role: "tablist", "aria-label": "How to show your links and repos" },
           [["launch", "★ Launchpad"], ["tree", "🌳 Folders"], ["map", "🗺 Map"], ["mind", "🧠 Mind map"], ["repos", "📦 Repos"], ["categories", "🗂 Categories"], ["list", "☰ All links"]].map(([v, label]) => {
-            const on = this.shownView() === v;
+            const on = shown === v;
             return h("button", { type: "button", role: "tab", class: `btn small${on ? " primary" : ""}`, "aria-selected": String(on), text: label,
               "data-view": v, onclick: () => this.set({ view: v }) },
               v === "repos" ? h("span", { class: "res-badge-new", id: "resReposBadge", hidden: true }) : null);
           })),
-        h("div", { class: "repo-filters lib-pad" },
-          h("label", { class: "repo-tick" }, h("input", { type: "checkbox", checked: f.favourite, onchange: (e) => this.set({ favourite: e.target.checked, view: e.target.checked ? "list" : f.view }) }), " ★ Favourites"),
+        // 📦 Repos: its own views and filters, drawn here by the Repos code (FW.repos.embed)
+        inRepos ? h("div", { id: "resRepoViews", class: "res-subviews lib-pad", role: "group", "aria-label": "Show repos" }) : null,
+        inRepos ? h("div", { id: "resRepoFilters", class: "repo-filters lib-pad" }) : null,
+        // links: type, status, sort, favourites and ☑ Select - only on the list (the tree, map and mind map don't use them)
+        listView ? h("div", { class: "repo-filters lib-pad" },
+          select("Type", kinds, kindValue, (v) => this.set(v === "training" ? { training: true, kind: "", view: "list" } : { training: false, kind: v, view: "list" })),
+          select("Status", STATUS, f.status, (v) => this.set({ status: v, view: "list" })),
+          select("Sort", SORTS, f.sort, (v) => this.set({ sort: v }, false)),
+          h("label", { class: "repo-tick" }, h("input", { type: "checkbox", checked: f.favourite, onchange: (e) => this.set({ favourite: e.target.checked, view: "list" }) }), " ★ Favourites"),
           ...chips,
           f.view === "list" && f.category_id !== "" ? h("button", { type: "button", class: "btn small", text: "← All categories", onclick: () => this.set({ category_id: "", view: "categories" }) }) : null,
           anyFilter ? h("button", { type: "button", class: "btn small", text: "Clear filters", onclick: () => this.set({ ...DEFAULTS, sort: f.sort }) }) : null,
           this.listing() ? h("button", { type: "button", class: `btn small${this.selecting ? " primary" : ""}`, "aria-pressed": String(this.selecting),
             text: this.selecting ? "☑ Selecting…" : "☑ Select", title: "Tick links to change many at once",
-            onclick: () => { this.selecting = !this.selecting; this.selected.clear(); this.renderShell(); this.reload(); } }) : null,
-          h("button", { type: "button", class: "btn small", text: "↻ Sort again", title: "Re-sort every link whose categories you haven't changed yourself", onclick: async () => {
-            const r = await guarded(() => api("POST", "/resources/reclassify"));
-            if (r) { toast(`Sorted ${r.sorted.toLocaleString()} link(s) again`); this.refreshAll(); }
-          } })),
-        quick.length ? h("div", { class: "res-quick", "aria-label": "Favourites and recently opened" },
-          h("span", { class: "muted small", text: "Quick:" }),
-          quick.map(({ r, star }) => { const a = this.link(r, "res-quick-item"); a.textContent = `${star ? "★ " : ""}${r.title}`; return a; })) : null,
+            onclick: () => { this.selecting = !this.selecting; this.selected.clear(); this.renderShell(); this.reload(); } }) : null) : null,
         this.selecting && this.listing() ? h("div", { id: "resSelBar", class: "repo-sel-bar lib-pad" }) : null,
-        h("div", { id: "resCount", class: "muted small lib-pad", "aria-live": "polite" }),
+        h("div", { id: "resCount", class: "muted small lib-pad", "aria-live": "polite", hidden: inRepos }),
         h("div", { id: "resBody" }),
         h("div", { class: "lib-more" }, h("button", { id: "resMore", type: "button", class: "btn", text: "Load more", hidden: true, onclick: () => this.loadMore() })));
       this.updateReposBadge();
+      this.updateGear();
+      this.revealActive(el.querySelector(".res-views"));
       if (m.missing) {
         $("#resBody").replaceWith(h("div", { class: "card lib-empty" }, h("h3", { text: "Restart needed" }),
           h("p", { class: "muted", text: "The server running this app doesn't have the Resources tab yet. Restart the app, then reload this page." })));
-      } else if (!m.total) {
+      } else if (!m.total && !inRepos) {
         $("#resBody").replaceWith(h("div", { class: "card lib-empty" },
           h("h3", { text: "Your resources in one place" }),
           h("p", { class: "muted", text: "Import your browser's bookmarks (Chrome / Edge: Bookmarks manager → ⋮ → Export bookmarks; Firefox: Library → Import and Backup → Export Bookmarks to HTML) or paste links with ＋. Everything is sorted into categories - offensive, defensive, DFIR, threat intel, malware analysis, scripting… - and types (courses, labs, CTFs, cheat sheets, tools), and you can change any of it." }),
@@ -141,10 +169,48 @@
             h("button", { type: "button", class: "btn", text: "＋ Paste links", onclick: () => this.openAdd() }))));
       }
     },
+    /** Phones: the view rows scroll sideways - keep the chosen view in sight (without moving the page). */
+    revealActive(row) {
+      const on = row && row.querySelector(".btn.primary");
+      if (!on || row.scrollWidth <= row.clientWidth) return;
+      row.scrollLeft = Math.max(0, on.offsetLeft - row.offsetLeft - 24);
+    },
+    /** ⚙ shows ⚠ when a GitHub source has a problem (the count is in the menu item). */
+    async updateGear() {
+      if (!FW.repos) return;
+      if (!FW.repos.meta) await FW.repos.loadMeta();
+      const errors = ((FW.repos.meta || {}).sources || []).filter((x) => x.last_error).length;
+      const btn = document.getElementById("resGearBtn");
+      if (!btn) return;
+      btn.textContent = errors ? "⚙ ⚠" : "⚙";
+      btn.title = errors ? `Sort again, categories, GitHub sources (${errors} with a problem) and token` : "Sort again, categories, GitHub sources and token";
+      const item = [...btn.parentNode.querySelectorAll("[role=menuitem]")].find((b) => b.textContent.startsWith("📦"));
+      if (item) item.textContent = `📦 GitHub sources & token…${errors ? ` ⚠ ${errors}` : ""}`;
+    },
+    /** ＋ → From GitHub: the Repos add window (owners, topics, stars, gists, follow-the-owner); Resources refreshes after. */
+    openGitHubAdd() {
+      FW.repos.openAdd();
+      const dlg = document.getElementById("sourceDialog");
+      if (dlg) dlg.addEventListener("close", () => { this.tree = null; if (this.shownView() !== "repos") this.refreshAll(); else this.updateGear(); }, { once: true });
+    },
+    /** ⚙ → GitHub sources & token. */
+    async openGitHubSources() {
+      await FW.repos.openSources();
+      const dlg = document.getElementById("sourceDialog");
+      if (dlg) dlg.addEventListener("close", () => this.updateGear(), { once: true });
+    },
+    /** Open Resources › 📦 Repos (from anywhere - e.g. ⚙ GitHub sources → Show). */
+    showRepos() {
+      const changes = { view: "repos", q: "", kind: "", training: false, status: "", favourite: false, category_id: "" };
+      if (document.getElementById("app").classList.contains("mode-resources")) { this.set(changes); return; }
+      Object.assign(this.filters, changes);
+      this.save();
+      document.getElementById("modeResources")?.click();
+    },
 
     params(extra = {}) {
       const f = this.filters;
-      const p = new URLSearchParams({ sort: f.sort });
+      const p = new URLSearchParams({ sort: f.sort, with_repos: "true" });   // 📦 repos are listed with the links
       if (f.q) p.set("q", f.q);
       if (f.category_id !== "") p.set("category_id", f.category_id);
       if (this.folderFilter && f.view === "list") { p.set("folder_id", String(this.folderFilter)); p.set("include_sub", "true"); }
@@ -182,20 +248,12 @@
         const data = await api("GET", `/resources?${this.params({ limit: String(PAGE), offset: "0" })}`);
         this.items = data.items;
         this.total = data.total;
-        $("#resCount").textContent = `${data.total.toLocaleString()} link(s)${f.category_id !== "" ? ` in ${this.catName(f.category_id)}` : ""}`;
-        let repoHits = null;
-        if (f.q && !f.kind && !f.training && !f.status && f.category_id === "") {
-          const rr = await api("GET", `/resources/repo-search?${new URLSearchParams({ q: f.q })}`).catch(() => ({ items: [] }));
-          if (rr.items.length) {
-            const term = f.q;
-            repoHits = h("div", { class: "res-repo-hits lib-pad" },
-              h("strong", { class: "small", text: `📦 Repos (${rr.items.length >= 40 ? "40+" : rr.items.length})` }),
-              h("ul", { class: "res-repo-hit-list" }, rr.items.slice(0, 6).map((rp) => h("li", null, this.repoLink(rp),
-                rp.description ? h("span", { class: "muted small", text: ` - ${rp.description.slice(0, 90)}` }) : null))),
-              h("button", { type: "button", class: "btn small", text: "Show them in 📦 Repos", onclick: () => { this.reposQuery = term; this.set({ view: "repos" }); } }));
-          }
-        }
-        fill(body, repoHits, data.items.length ? h("ul", { class: "res-list" }, data.items.map((r) => this.row(r)))
+        const nRepos = data.repos || 0;
+        const nLinks = data.total - nRepos;
+        $("#resCount").textContent = (nRepos && !nLinks ? `${nRepos.toLocaleString()} 📦 repo(s)`
+          : `${nLinks.toLocaleString()} link(s)${nRepos ? ` and ${nRepos.toLocaleString()} 📦 repo(s)` : ""}`)
+          + `${data.waiting ? ` (${data.waiting.toLocaleString()} waiting for the Repos check)` : ""}${f.category_id !== "" ? ` in ${this.catName(f.category_id)}` : ""}`;
+        fill(body, data.items.length ? h("ul", { class: "res-list" }, data.items.map((r) => this.anyRow(r)))
           : h("p", { class: "muted lib-pad", text: this.meta.total ? "Nothing else matches these filters." : "" }));
         if (more) more.hidden = this.items.length >= this.total;
         this.renderSelBar();
@@ -207,7 +265,7 @@
       if (!data) return;
       this.items.push(...data.items);
       const list = $("#resBody .res-list");
-      if (list) list.append(...data.items.map((r) => this.row(r)));
+      if (list) list.append(...data.items.map((r) => this.anyRow(r)));
       $("#resMore").hidden = this.items.length >= data.total;
     },
 
@@ -227,7 +285,7 @@
         if (!it.folders.length) unfiled.push(it);
         for (const fid of it.folders) { if (!byFolder.has(fid)) byFolder.set(fid, []); byFolder.get(fid).push(it); }
       }
-      this.tree = { ...t, kids, byFolder, folder, unfiled, reposBy, repoCount: rl.links.length };
+      this.tree = { ...t, kids, byFolder, folder, unfiled, reposBy, repoById, repoCount: rl.links.length };
     },
     openState() { try { return new Set(store.get("fw-res-open") || []); } catch { return new Set(); } },
     saveOpen(set) { store.set("fw-res-open", [...set].slice(0, 2000)); },
@@ -294,13 +352,11 @@
           if (built) return;
           built = true;
           fill(childBox, (t.kids.get(f.id) || []).map((c) => folderNode(c, depth + 1)), (t.byFolder.get(f.id) || []).map((it) => linkRow(it, f.id)),
-            (t.reposBy.get(f.id) || []).map((rp) => h("li", { class: "res-tree-link res-tree-repo", role: "treeitem", "data-text": `${rp.title} ${rp.description}`.toLowerCase(), title: rp.description || null },
+            (t.reposBy.get(f.id) || []).map((rp) => h("li", { class: "res-tree-link res-tree-repo", role: "treeitem", "data-text": `${rp.title} ${rp.description} ${rp.summary || ""}`.toLowerCase(), title: rp.summary || rp.description || null },
               h("span", { class: "res-tree-dot", text: "•" }), this.repoLink(rp),
               h("span", { class: "muted small", text: rp.kind === "repo" ? ` ${rp.language || "repo"}${rp.stars ? ` · ★${rp.stars.toLocaleString()}` : ""}` : ` ${rp.kind}` }),
-              h("button", { type: "button", class: "icon-btn res-repo-unlink", text: "✕", title: `Take ${rp.title} off this folder`, "aria-label": `Take ${rp.title} off ${f.name}`,
-                onclick: async () => {
-                  if (await guarded(() => api("POST", `/resources/folders/${f.id}/repos`, { repo_ids: [rp.id], action: "remove" }), "Repo taken off this folder")) { this.tree = null; this.reload(); }
-                } }))));
+              this.itemMenu({ type: "repo", item: rp, fid: f.id }),
+              rp.summary ? h("div", { class: "res-tree-sum muted small", text: rp.summary }) : null)));
         };
         if (isOpen) build();
         const caret = h("button", { type: "button", class: "res-tree-caret", text: isOpen ? "▾" : "▸", "aria-expanded": String(isOpen), "aria-label": `Open ${f.name}`,
@@ -389,8 +445,10 @@
               title: `${isOpen ? "Close" : "Open"} ${fo.name} here`, "aria-label": `${isOpen ? "Close" : "Open"} ${fo.name}`, "aria-expanded": String(isOpen),
               onclick: (e) => { e.stopPropagation(); if (isOpen) open.delete(fo.id); else open.add(fo.id); this.renderMap(body); } }) : null),
           isOpen && (kids.length || links.length || repos.length) ? h("ul", null, kids.map(node),
-            repos.map((rp) => h("li", null, h("div", { class: "res-leaf res-leaf-repo", title: rp.description || null }, this.repoLink(rp, "res-leaf-link")))),
-            links.slice(0, 60).map((it) => h("li", null, h("div", { class: "res-leaf", "data-rid": String(it.id), title: it.summary || null }, this.link(it, "res-leaf-link")))),
+            repos.map((rp) => h("li", null, h("div", { class: "res-leaf res-leaf-repo", title: rp.summary || rp.description || null }, this.repoLink(rp, "res-leaf-link"),
+              this.itemMenu({ type: "repo", item: rp, fid: fo.id })))),
+            links.slice(0, 60).map((it) => h("li", null, h("div", { class: "res-leaf", "data-rid": String(it.id), title: it.summary || null }, this.link(it, "res-leaf-link"),
+              this.itemMenu({ type: "link", item: it, fid: fo.id })))),
             links.length > 60 ? h("li", null, h("div", { class: "res-leaf muted", text: `…and ${links.length - 60} more` })) : null) : null);
         return li;
       };
@@ -408,8 +466,10 @@
         h("div", { class: "res-map" }, h("div", { class: "res-map-root" },
           h("div", { class: "res-node res-node-root", text: focus ? `📁 ${this.folderPath(focus)} · ${t.folder.get(focus).total}` : "🔗 Resources" }),
           h("ul", null, roots.map(node),
-            (focus ? t.reposBy.get(focus) || [] : []).map((rp) => h("li", null, h("div", { class: "res-leaf res-leaf-repo", title: rp.description || null }, this.repoLink(rp, "res-leaf-link")))),
-            rootLinks.slice(0, 60).map((it) => h("li", null, h("div", { class: "res-leaf", "data-rid": String(it.id), title: it.summary || null }, this.link(it, "res-leaf-link")))),
+            (focus ? t.reposBy.get(focus) || [] : []).map((rp) => h("li", null, h("div", { class: "res-leaf res-leaf-repo", title: rp.summary || rp.description || null }, this.repoLink(rp, "res-leaf-link"),
+              this.itemMenu({ type: "repo", item: rp, fid: focus })))),
+            rootLinks.slice(0, 60).map((it) => h("li", null, h("div", { class: "res-leaf", "data-rid": String(it.id), title: it.summary || null }, this.link(it, "res-leaf-link"),
+              this.itemMenu({ type: "link", item: it, fid: focus })))),
             rootLinks.length > 60 ? h("li", null, h("div", { class: "res-leaf muted", text: `…and ${rootLinks.length - 60} more` })) : null))));
     },
 
@@ -421,6 +481,11 @@
       const after = async () => { this.tree = null; await this.loadTree(); this.mindSel = fid; this.reload(); };
       const rows = type === "link" ? [
         h("button", { type: "button", class: "btn small", text: "📁 Folders… (put it in several)", onclick: (e) => { close(e); this.placeIn({ type, item }); } }),
+        h("button", { type: "button", class: "btn small", text: here ? `⇢ Move out of ${here.name} to…` : "⇢ Put in a folder…", onclick: (e) => { close(e); this.fileLinks([item.id], here ? "move" : "add", fid); } }),
+        h("button", { type: "button", class: "btn small", text: item.favourite ? "☆ Remove from favourites" : "★ Add to favourites", onclick: async (e) => {
+          close(e);
+          if (await guarded(() => api("PATCH", `/resources/${item.id}`, { favourite: !item.favourite }), item.favourite ? "Removed from favourites" : "Added to favourites")) { await this.loadMeta(); await after(); }
+        } }),
         here ? h("button", { type: "button", class: "btn small", text: `− Take out of ${here.name}`, onclick: async (e) => {
           close(e);
           if (await guarded(() => api("POST", `/resources/folders/${fid}/items`, { resource_ids: [item.id], action: "remove" }), `Taken out of ${here.name}`)) await after();
@@ -439,22 +504,31 @@
         } }),
       ] : [
         h("button", { type: "button", class: "btn small", text: "📁 Folders… (show it under several)", onclick: (e) => { close(e); this.placeIn({ type, item }); } }),
+        h("button", { type: "button", class: "btn small", text: here ? `⇢ Move out of ${here.name} to…` : "⇢ Put in a folder…", onclick: (e) => { close(e); this.fileLinks([item.id], here ? "move" : "add", fid, "repo"); } }),
+        h("button", { type: "button", class: "btn small", text: "✎ Edit what it's for, notes…", onclick: (e) => { close(e); this.openRepoEdit(item, after); } }),
         here ? h("button", { type: "button", class: "btn small", text: `− Take off ${here.name}`, onclick: async (e) => {
           close(e);
           if (await guarded(() => api("POST", `/resources/folders/${fid}/repos`, { repo_ids: [item.id], action: "remove" }), `Taken off ${here.name} (still in Repos)`)) await after();
         } }) : null,
+        h("button", { type: "button", class: "btn small danger", text: "🗑 Remove from Repos…", onclick: async (e) => {
+          close(e);
+          if (!window.confirm(`Remove “${item.title}” from 📦 Repos?\n\nIt goes from Repos and from every folder and mind-map topic it shows under. Paste its address again any time to add it back.\nTo only take it off ${here ? here.name : "this folder"}, use “Take off” instead.`)) return;
+          if (await guarded(() => api("DELETE", `/repos/${item.id}`), "Removed from Repos")) await after();
+        } }),
       ];
       return h("details", { class: "repo-folder-menu mm-item-menu" },
         h("summary", { class: "icon-btn", text: "⋯", title: "Edit, move or remove", "aria-label": `Options for ${item.title}` }),
         h("div", { class: "repo-folder-menu-list", role: "menu" }, rows));
     },
     /** 📁 Folders…: every folder with a tick where this link (or repo) is now - tick more to add it there, untick to take it out. */
-    async placeIn({ type, item }) {
-      await this.loadTree();
+    async placeIn({ type, item, onDone = null }) {
+      await this.loadTree(!!onDone);                        // opened from the Repos screen: the tree may be stale
       const t = this.tree;
       const now = new Set(type === "link" ? (t.items.find((x) => x.id === item.id) || item).folders || []
         : [...t.reposBy.entries()].filter(([, rs]) => rs.some((r) => r.id === item.id)).map(([f]) => f));
       const chosen = new Set(now);
+      const cur = type === "link" ? !!((t.items.find((x) => x.id === item.id) || item).keep) : !!((t.repoById.get(item.id) || item).keep);
+      const keepBox = h("input", { type: "checkbox", checked: true });
       const find = h("input", { type: "search", maxlength: 100, placeholder: "Find a folder…", "aria-label": "Find a folder" });
       const list = h("ul", { class: "res-cat-list res-place-list" });
       const count = h("p", { class: "muted small" });
@@ -484,17 +558,92 @@
             type === "link" ? { resource_ids: [item.id], action: "add" } : { repo_ids: [item.id] });
           for (const f of remove) await api("POST", type === "link" ? `/resources/folders/${f}/items` : `/resources/folders/${f}/repos`,
             type === "link" ? { resource_ids: [item.id], action: "remove" } : { repo_ids: [item.id], action: "remove" });
+          if (!keepBox.checked || !cur) await this.setKeep(type, item.id, keepBox.checked);
           dlg.close();
           if (add.length || remove.length) toast(`Added to ${add.length}, taken out of ${remove.length} folder(s)`);
-          this.tree = null; this.reload();
+          this.tree = null;
+          if (onDone) onDone(); else this.reload();
         } catch (ex) { err.textContent = ex.message; }
       } }, h("h3", { text: `📁 Folders for ${type === "repo" ? "📦 " : ""}${item.title}` }),
-        h("p", { class: "muted small", text: type === "repo" ? "Tick every topic it should show under. The repo itself stays in the Repos tab."
+        h("p", { class: "muted small", text: type === "repo" ? "Tick every Resources folder it should show under - in the tree, the map and the mind map. Untick to take it off. The repo itself stays in 📦 Repos."
           : "Tick every topic it belongs to - it's one link, shown in each (edits and ★ apply everywhere)." }),
-        find, list, count, err,
+        find, list, count,
+        h("label", { class: "repo-tick res-keep-tick" }, keepBox, " 📌 Keep it where I put it - ↻ Sort again won't move it"),
+        h("p", { class: "muted small", text: cur ? "It's kept where you put it now." : "Sort again may file it now (untick to leave it that way)." }),
+        err,
         h("div", { class: "form-actions" }, h("button", { type: "button", class: "btn", text: "Cancel", onclick: () => dlg.close() }),
           h("button", { type: "submit", class: "btn primary", text: "Save" }))));
       find.focus();
+    },
+    /** 📌 Kept where you put it (Sort again leaves its folders alone) - or not. */
+    async setKeep(type, id, keep) {
+      if (type === "link") await api("PATCH", `/resources/${id}`, { keep });
+      else await api("PATCH", `/resources/repo-meta/${id}`, { keep });
+    },
+    /** From the Repos screen or ☑ Select: put several repos (or links) under the ticked Resources folders, or take them out. */
+    async placeMany(repoIds, onDone = null, type = "repo") {
+      await this.loadTree(true);
+      const t = this.tree;
+      const chosen = new Set();
+      const find = h("input", { type: "search", maxlength: 100, placeholder: "Find a folder…", "aria-label": "Find a folder" });
+      const list = h("ul", { class: "res-cat-list res-place-list" });
+      const err = h("p", { class: "error small" });
+      const rows = [];
+      const walk = (pid, depth) => (t.kids.get(pid) || []).forEach((f) => {
+        const box = h("input", { type: "checkbox", onchange: (e) => { if (e.target.checked) chosen.add(f.id); else chosen.delete(f.id); } });
+        rows.push(h("li", { "data-text": this.folderPath(f.id).toLowerCase(), style: { "padding-left": `${depth * 16}px` } }, h("label", null, box, ` 📁 ${f.name}`)));
+        walk(f.id, depth + 1);
+      });
+      walk(0, 0);
+      fill(list, rows.length ? rows : h("li", { class: "muted small", text: "No Resources folders yet - make one in 🔗 Resources first." }));
+      find.addEventListener("input", () => {
+        const q = find.value.trim().toLowerCase();
+        rows.forEach((li) => { li.hidden = !!q && !li.dataset.text.includes(q); });
+      });
+      const run = async (dlg, action) => {
+        if (!chosen.size) { err.textContent = "Tick at least one folder."; return; }
+        try {
+          let n = 0;
+          for (const f of chosen) {
+            n += (await api("POST", type === "link" ? `/resources/folders/${f}/items` : `/resources/folders/${f}/repos`,
+              type === "link" ? { resource_ids: repoIds, action } : { repo_ids: repoIds, action })).changed || 0;
+          }
+          dlg.close();
+          toast(action === "add" ? `Put in ${chosen.size} folder(s) (${n} new place(s))` : `Taken out of ${chosen.size} folder(s) (${n} removed)${type === "repo" ? " - still in Repos" : ""}`);
+          this.tree = null;
+          if (onDone) onDone();
+        } catch (ex) { err.textContent = ex.message; }
+      };
+      this.dialog("Resources folders", (dlg) => h("form", { class: "form", onsubmit: (e) => { e.preventDefault(); run(dlg, "add"); } },
+        h("h3", { text: `📁 ${repoIds.length} ${type === "link" ? "link" : "repo"}(s) in Resources folders` }),
+        h("p", { class: "muted small", text: `Tick folders, then add the ${type === "link" ? "links" : "repos"} there (they show in the tree, the map and the mind map) or take them out.${type === "repo" ? " The repos stay in 📦 Repos." : ""} Either way they're kept where you put them - ↻ Sort again won't move them.` }),
+        find, list, err,
+        h("div", { class: "form-actions" }, h("button", { type: "button", class: "btn", text: "Cancel", onclick: () => dlg.close() }),
+          h("button", { type: "button", class: "btn", text: "− Take off ticked", onclick: () => run(dlg, "remove") }),
+          h("button", { type: "submit", class: "btn primary", text: "＋ Add to ticked" }))));
+      find.focus();
+    },
+    /** Every Resources folder as a select (for the Repos ＋ Add dialog); "" = none. Filled once the tree has loaded. */
+    topicSelect(label) {
+      const sel = h("select", { "aria-label": label }, h("option", { value: "", text: "None" }));
+      this.loadTree(true).then(() => {
+        const opts = [];
+        const walk = (pid, depth) => (this.tree.kids.get(pid) || []).forEach((f) => {
+          opts.push(h("option", { value: String(f.id), text: `${"  ".repeat(depth)}${depth ? "└ " : ""}📁 ${f.name}` }));
+          walk(f.id, depth + 1);
+        });
+        walk(0, 0);
+        sel.append(...opts);
+      }).catch(() => {});
+      return sel;
+    },
+    /** After the Repos ＋ Add: show the single repos it added (or already had) under a Resources folder too. */
+    async showUnder(fid, fullNames) {
+      const names = [...new Set(fullNames)].slice(0, 500);
+      if (!fid || !names.length) return 0;
+      const out = await api("POST", "/resources/batch", { lines: names.map((n) => `https://github.com/${n}`), folder_id: Number(fid), auto_file: false });
+      this.tree = null;
+      return out.results.filter((x) => x.status === "repo").length;
     },
     /** ＋ Add… for one folder: new links (pasted), links already in Resources, or repos from the Repos tab. */
     addMenu(fid, label = "＋ Add…") {
@@ -502,7 +651,7 @@
         h("summary", { class: "btn small", text: label, title: "Add links or repos to this folder" }),
         h("div", { class: "repo-folder-menu-list", role: "menu" },
           h("button", { type: "button", class: "btn small", text: "＋ New links…", onclick: (e) => { e.target.closest("details").open = false; this.openAdd(fid); } }),
-          h("button", { type: "button", class: "btn small", text: "🔗 Links already in Resources…", onclick: (e) => { e.target.closest("details").open = false; this.pickLinks(fid); } }),
+          h("button", { type: "button", class: "btn small", text: "🔗 Links or repos already in Resources…", onclick: (e) => { e.target.closest("details").open = false; this.pickLinks(fid); } }),
           h("button", { type: "button", class: "btn small", text: "📦 Repos…", onclick: (e) => { e.target.closest("details").open = false; this.linkRepos(fid); } })));
     },
     /** Tick links that are already in Resources to also put them in this folder (they stay where they are too). */
@@ -510,18 +659,28 @@
       await this.loadTree();
       const t = this.tree;
       const here = new Set((t.byFolder.get(fid) || []).map((r) => r.id));
+      const hereRepos = new Set((t.reposBy.get(fid) || []).map((r) => r.id));
       const chosen = new Set();
-      const q = h("input", { type: "search", maxlength: 200, placeholder: "Find links by title, address, notes…", "aria-label": "Find links" });
+      const chosenRepos = new Map();                         // repo id (or "s" + queued source id) → the repo
+      const q = h("input", { type: "search", maxlength: 200, placeholder: "Find links or repos by title, address, notes…", "aria-label": "Find links or repos" });
       const list = h("ul", { class: "res-cat-list res-repo-pick" });
       const err = h("p", { class: "error small" });
       let timer = null, seq = 0;
       const search = async () => {
         const mine = ++seq;
         const term = q.value.trim();
-        if (!term) { fill(list, h("li", { class: "muted small", text: "Type to find links to add here." })); return; }
-        const res = await api("GET", `/resources?${new URLSearchParams({ q: term, limit: "40", sort: "popular" })}`).catch(() => ({ items: [] }));
+        if (!term) { fill(list, h("li", { class: "muted small", text: "Type to find links or 📦 repos to add here." })); return; }
+        const res = await api("GET", `/resources?${new URLSearchParams({ q: term, limit: "60", sort: "popular", with_repos: "true" })}`).catch(() => ({ items: [] }));
         if (mine !== seq) return;
         fill(list, res.items.length ? res.items.map((r) => {
+          if (r.type === "repo") {
+            const key = r.id ? String(r.id) : `s${r.source_id}`;
+            const inRepoHere = (r.id && hereRepos.has(r.id)) || (r.folders || []).includes(fid);
+            const rbox = h("input", { type: "checkbox", checked: inRepoHere || chosenRepos.has(key), disabled: inRepoHere,
+              onchange: (e) => { if (e.target.checked) chosenRepos.set(key, r); else chosenRepos.delete(key); } });
+            return h("li", null, h("label", null, rbox, ` 📦 ${r.title}`, h("span", { class: "muted small",
+              text: inRepoHere ? " - already here" : r.pending ? " - waiting for the Repos check" : ` - ${this.whereIs(r) || "repo"}` })));
+          }
           const inHere = here.has(r.id);
           const box = h("input", { type: "checkbox", checked: inHere || chosen.has(r.id), disabled: inHere,
             onchange: (e) => { if (e.target.checked) chosen.add(r.id); else chosen.delete(r.id); } });
@@ -531,12 +690,18 @@
       q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(search, 200); });
       this.dialog("Add links here", (dlg) => h("form", { class: "form", onsubmit: async (e) => {
         e.preventDefault();
-        if (!chosen.size) { dlg.close(); return; }
+        if (!chosen.size && !chosenRepos.size) { dlg.close(); return; }
         try {
-          await api("POST", `/resources/folders/${fid}/items`, { resource_ids: [...chosen], action: "add" });
-          dlg.close(); toast(`Added ${chosen.size} link(s) to ${t.folder.get(fid).name}`); this.tree = null; this.reload();
+          if (chosen.size) await api("POST", `/resources/folders/${fid}/items`, { resource_ids: [...chosen], action: "add" });
+          const ids = [...chosenRepos.values()].filter((r) => r.id).map((r) => r.id);
+          const waiting = [...chosenRepos.values()].filter((r) => !r.id).map((r) => `https://github.com/${r.full_name}`);
+          if (ids.length) await api("POST", `/resources/folders/${fid}/repos`, { repo_ids: ids });
+          if (waiting.length) await api("POST", "/resources/batch", { lines: waiting, folder_id: fid, auto_file: false });
+          dlg.close();
+          toast(`Added ${chosen.size} link(s)${chosenRepos.size ? ` and ${chosenRepos.size} repo(s)` : ""} to ${t.folder.get(fid).name}`);
+          this.tree = null; this.reload();
         } catch (ex) { err.textContent = ex.message; }
-      } }, h("h3", { text: `🔗 Add links to ${t.folder.get(fid).name}` }),
+      } }, h("h3", { text: `🔗 Add links and repos to ${t.folder.get(fid).name}` }),
         h("p", { class: "muted small", text: "They also stay in the folders they're in now." }), q, list, err,
         h("div", { class: "form-actions" }, h("button", { type: "button", class: "btn", text: "Cancel", onclick: () => dlg.close() }),
           h("button", { type: "submit", class: "btn primary", text: "Add" }))));
@@ -553,18 +718,30 @@
       const list = h("ul", { class: "res-cat-list res-repo-pick" });
       const err = h("p", { class: "error small" });
       const known = new Map((t.reposBy.get(fid) || []).map((r) => [r.id, r]));
+      const waitingPicked = new Map();                       // repos still waiting for the Repos check: added by address
       const draw = (items) => fill(list, items.length ? items.map((rp) => {
+        if (!rp.id) {
+          const wbox = h("input", { type: "checkbox", checked: waitingPicked.has(rp.full_name) || (rp.folders || []).includes(fid), disabled: (rp.folders || []).includes(fid),
+            onchange: (e) => { if (e.target.checked) waitingPicked.set(rp.full_name, rp); else waitingPicked.delete(rp.full_name); } });
+          return h("li", null, h("label", null, wbox, ` 📦 ${rp.title}`, h("span", { class: "muted small", text: (rp.folders || []).includes(fid) ? " - already here (waiting for the Repos check)" : " - waiting for the Repos check" })));
+        }
         known.set(rp.id, rp);
         const box = h("input", { type: "checkbox", checked: chosen.has(rp.id), onchange: (e) => { if (e.target.checked) chosen.add(rp.id); else chosen.delete(rp.id); } });
-        return h("li", null, h("label", null, box, ` 📦 ${rp.title}`, rp.description ? h("span", { class: "muted small", text: ` - ${rp.description.slice(0, 90)}` }) : null));
-      }) : h("li", { class: "muted small", text: "No repos match. Add repos in the Repos tab first." }));
+        const about = rp.summary || rp.description;
+        return h("li", null, h("label", null, box, ` 📦 ${rp.title}`, about ? h("span", { class: "muted small", text: ` - ${about.slice(0, 90)}` }) : null));
+      }) : h("li", { class: "muted small", text: "No repos in 📦 Repos match. Paste its GitHub address below to add it." }));
+      const fresh = h("textarea", { rows: 2, maxlength: 20000, "aria-label": "New GitHub repos, one per line",
+        placeholder: "https://github.com/owner/repo  (one per line)" });
       let timer = null, seq = 0;
       const search = async () => {
         const mine = ++seq;
-        const res = await api("GET", `/resources/repo-search?${new URLSearchParams({ q: q.value.trim() })}`).catch(() => ({ items: [] }));
+        const term = q.value.trim();
+        const res = await api("GET", `/resources?${new URLSearchParams({ q: term, kind: "repo", with_repos: "true", limit: "80", sort: term ? "title" : "added" })}`)
+          .catch(() => ({ items: [] }));
         if (mine !== seq) return;
-        const mineFirst = [...(t.reposBy.get(fid) || []).filter((r) => !q.value.trim() || `${r.title} ${r.description}`.toLowerCase().includes(q.value.trim().toLowerCase())),
-          ...res.items.filter((r) => !linked.has(r.id))];
+        const found = res.items.filter((r) => r.type === "repo");
+        const mineFirst = [...(t.reposBy.get(fid) || []).filter((r) => !term || `${r.title} ${r.description} ${r.summary || ""} ${r.notes || ""}`.toLowerCase().includes(term.toLowerCase())),
+          ...found.filter((r) => !r.id || !linked.has(r.id))];
         draw(mineFirst);
       };
       q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(search, 200); });
@@ -572,16 +749,28 @@
         e.preventDefault();
         const add = [...chosen].filter((id) => !linked.has(id));
         const remove = [...linked].filter((id) => !chosen.has(id));
+        const lines = [...new Set([...fresh.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean), ...[...waitingPicked.keys()].map((n) => `https://github.com/${n}`)])];
+        if (lines.length > 200) { err.textContent = `Up to 200 new repos at a time, please (${lines.length} pasted).`; return; }
         try {
           if (add.length) await api("POST", `/resources/folders/${fid}/repos`, { repo_ids: add });
           if (remove.length) await api("POST", `/resources/folders/${fid}/repos`, { repo_ids: remove, action: "remove" });
+          let news = null;
+          if (lines.length) news = await api("POST", "/resources/batch", { lines, folder_id: fid, auto_file: false });
           dlg.close();
-          if (add.length || remove.length) toast(`Linked ${add.length}, took off ${remove.length}`);
+          const repoRows = news ? news.results.filter((x) => x.status === "repo") : [];
+          const other = news ? news.results.length - repoRows.length : 0;
+          const parts = [];
+          if (add.length || remove.length) parts.push(`Linked ${add.length}, took off ${remove.length}`);
+          if (repoRows.length) parts.push(`${repoRows.length} new repo(s) to 📦 Repos - they show here once GitHub has been checked`);
+          if (other) parts.push(`${other} line(s) weren't repo addresses (saved as links here or skipped)`);
+          if (parts.length) toast(parts.join(" · "));
           this.tree = null; this.reload();
         } catch (ex) { err.textContent = ex.message; }
       } }, h("h3", { text: `📦 Repos for ${t.folder.get(fid).name}` }),
-        h("p", { class: "muted small", text: "Repos come from the Repos tab. Ticked ones show under this topic in the tree, map and mind map." }),
-        q, list, err,
+        h("p", { class: "muted small", text: "Tick repos already in 📦 Repos to show them under this folder in the tree, map and mind map; untick to take them off (they stay in Repos)." }),
+        q, list,
+        h("label", { class: "small" }, "＋ New repos from GitHub (added to 📦 Repos and shown here)", fresh),
+        err,
         h("div", { class: "form-actions" }, h("button", { type: "button", class: "btn", text: "Cancel", onclick: () => dlg.close() }),
           h("button", { type: "submit", class: "btn primary", text: "Save" }))));
       q.focus();
@@ -589,34 +778,23 @@
     },
 
     /* ===================================================================== 📦 Repos inside Resources */
-    reposCombined() { return store.get("fw-repos-in-resources", true) !== false; },
-    /** The top Repos tab is hidden while Repos lives in Resources (one click brings it back). */
+    reposCombined() { return true; },                     // 📦 Repos lives in Resources (its top tab was removed 2026-11-28)
     applyReposTab() {
       const b = document.getElementById("modeRepos");
-      if (b) b.hidden = this.reposCombined();
+      if (b) b.hidden = true;
     },
     /** Show the Repos screen (the Repos tab's own section) inside Resources' 📦 Repos view. */
     mountRepos(body) {
       const rv = document.getElementById("reposView");
       if (!rv || !FW.repos) { fill(body, h("p", { class: "muted lib-pad", text: "Repos isn't available in this app." })); return; }
       if (!this.reposHome) this.reposHome = { parent: rv.parentNode };
-      const combined = this.reposCombined();
-      $("#resCount").textContent = "Your GitHub repos, owners, topics, stars and releases - the Repos screen, here in Resources";
-      const note = h("p", { class: "muted small res-repos-note lib-pad" },
-        combined ? "📦 Repos lives here in Resources now (its own tab is hidden). " : "📦 Repos also has its own tab at the top. ",
-        h("button", { type: "button", class: "btn small", text: combined ? "Show Repos as its own tab too" : "Keep Repos only in Resources",
-          onclick: () => { store.set("fw-repos-in-resources", !combined); this.applyReposTab(); this.unmountRepos(); this.reload(); } }));
-      fill(body, note, rv);                                  // moves the Repos section in here
+      fill(body, rv);                                        // moves the Repos section in here
       rv.hidden = false;
       rv.classList.add("res-embedded");
       this.reposMounted = true;
+      FW.repos.embed = { views: document.getElementById("resRepoViews"), filters: document.getElementById("resRepoFilters") };
       store.set("fw-res-releases-seen", Math.floor(Date.now() / 1000));
       this.updateReposBadge(0);
-      if (this.reposQuery) {                                 // "Show them in 📦 Repos" / Ctrl+Enter: open on that search
-        Object.assign(FW.repos.filters, { q: this.reposQuery, view: "grid" });
-        if (FW.repos.save) FW.repos.save();
-        this.reposQuery = null;
-      }
       FW.repos.show();
     },
     /** Put the Repos section back where the page keeps it (before Resources redraws, or when leaving the view / tab). */
@@ -624,7 +802,7 @@
       if (!this.reposMounted) return;
       this.reposMounted = false;
       const rv = document.getElementById("reposView");
-      if (FW.repos) FW.repos.hide();
+      if (FW.repos) { FW.repos.hide(); FW.repos.embed = null; }
       if (!rv || !this.reposHome) return;
       const anchor = document.getElementById("resourcesView");
       this.reposHome.parent.insertBefore(rv, anchor && anchor.parentNode === this.reposHome.parent ? anchor : null);
@@ -702,7 +880,7 @@
       const list = h("ul", { id: "resLaunchList", class: "res-launch-list", role: "listbox", "aria-label": "Results" });
       const hint = h("p", { class: "muted small res-launch-hint", text: "↑ ↓ to choose · Enter opens · Ctrl+Enter shows it in Resources · Esc closes" });
       let items = [], active = 0, seq = 0;
-      const tabs = () => [...document.querySelectorAll(".mode-switch > button[id^='mode']")].map((b) => ({ type: "tab", id: b.id, label: (b.title || b.textContent).split(":")[0].trim(), icon: b.textContent.trim().split(" ")[0] }));
+      const tabs = () => [...document.querySelectorAll(".mode-switch > button[id^='mode']:not([hidden])")].map((b) => ({ type: "tab", id: b.id, label: (b.title || b.textContent).split(":")[0].trim(), icon: b.textContent.trim().split(" ")[0] }));
       const draw = () => {
         fill(list, items.length ? items.map((it, i) => {
           const sub = it.type === "res" ? (it.r.summary || it.r.host) : it.type === "folder" ? `Folder · ${it.path}` : it.type === "repo" ? `Repo${it.rp.description ? ` · ${it.rp.description}` : ""}` : "Tab";
@@ -1047,7 +1225,7 @@
             return [h("h4", { text: `Repos (${rps.length})` }),
               h("ul", { class: "mm-links mm-repos mm-editable" }, rps.map((rp) => h("li", null,
                 h("div", { class: "mm-item-row" }, this.repoLink(rp), this.itemMenu({ type: "repo", item: rp, fid })),
-                rp.description ? h("div", { class: "muted small", text: rp.description }) : null)))];
+                rp.summary || rp.description ? h("div", { class: "muted small", text: rp.summary || rp.description }) : null)))];
           })());
       };
       const centre = this.folderSelect("Centre the mind map on");
@@ -1209,14 +1387,19 @@
     },
     async refreshTreeAll() { this.tree = null; this.relations = null; await this.refreshAll(); },
     /** Put links in a folder: "move" takes them out of ``fromId``, "add" keeps them where they are too. */
-    async fileLinks(ids, action, fromId) {
+    async fileLinks(ids, action, fromId, type = "link") {
       await this.loadTree();
       const sel = this.folderSelect("Folder");
       const err = h("p", { class: "error small" });
       this.dialog("Choose a folder", (dlg) => h("form", { class: "form", onsubmit: async (e) => {
         e.preventDefault();
         try {
-          await api("POST", `/resources/folders/${sel.value}/items`, { resource_ids: ids, action: action === "move" && fromId ? "move" : "add", ...(action === "move" && fromId ? { from_folder_id: fromId } : {}) });
+          if (type === "repo") {
+            await api("POST", `/resources/folders/${sel.value}/repos`, { repo_ids: ids });
+            if (action === "move" && fromId && String(fromId) !== sel.value) await api("POST", `/resources/folders/${fromId}/repos`, { repo_ids: ids, action: "remove" });
+          } else {
+            await api("POST", `/resources/folders/${sel.value}/items`, { resource_ids: ids, action: action === "move" && fromId ? "move" : "add", ...(action === "move" && fromId ? { from_folder_id: fromId } : {}) });
+          }
           dlg.close(); this.tree = null; this.reload();
         } catch (ex) { err.textContent = ex.message; }
       } }, h("h3", { text: action === "move" && fromId ? "⇢ Move to folder" : "＋ Put in folder" }), sel, err,
@@ -1272,17 +1455,66 @@
           h("div", { class: "res-meta muted small" },
             h("span", { text: r.host }), h("span", { class: "repo-badge", text: this.kindLabel(r.kind) }),
             this.whereIs(r) ? h("span", { title: "Folder", text: `📁 ${this.whereIs(r)}` }) : r.trail ? h("span", { title: "Bookmark folder", text: `📁 ${r.trail}` }) : null,
-            r.last_opened ? h("span", { text: `opened ${relTime(r.last_opened)}` }) : null),
+            r.last_opened ? h("span", { text: `opened ${relTime(r.last_opened)}` }) : null,
+            r.keep ? h("span", { title: "Kept where you put it - ↻ Sort again won't move it", text: "📌 kept" }) : null),
           mine.length ? h("div", { class: "repo-fchips" }, mine.map((c) => h("button", { type: "button", class: "repo-fchip", style: { "--c": safeColor(c.color) },
             text: `${c.emoji} ${c.name}`, onclick: () => this.set({ category_id: String(c.id), view: "list" }) }))) : null,
           r.summary ? h("p", { class: "res-summary small", text: r.summary }) : null,
           r.notes ? h("p", { class: "res-notes small", text: r.notes }) : null),
         h("span", { class: "res-actions" }, locate, star, status,
+          h("button", { type: "button", class: "icon-btn", text: "📁", title: r.keep ? "Folders (📌 kept where you put it)" : "Folders - put it in, move it or take it out",
+            "aria-label": `Folders for ${r.title}`, onclick: () => this.placeIn({ type: "link", item: r, onDone: () => this.reload() }) }),
           h("button", { type: "button", class: "icon-btn", text: "✎", title: "Edit", "aria-label": `Edit ${r.title}`, onclick: () => this.openEdit(r) }),
           h("button", { type: "button", class: "icon-btn", text: "🗑", title: "Delete", "aria-label": `Delete ${r.title}`, onclick: async () => {
             if (!window.confirm(`Delete “${r.title}”?`)) return;
             if (await guarded(() => api("DELETE", `/resources/${r.id}`), "Deleted")) this.refreshAll();
           } })));
+    },
+    anyRow(r) { return r.type === "repo" ? this.repoRow(r) : this.row(r); },
+    /** A 📦 repo in ☰ All links: opens on GitHub; ★ star, 📁 Resources folders and 🗑 remove act on 📦 Repos. A repo still
+        waiting for the Repos check (just added) shows as ⏳ until the check fills it in. */
+    repoRow(r) {
+      const where = this.whereIs(r);
+      const spot = { id: `repo-${r.id || r.source_id}`, folders: r.folders || [] };    // never matches a link's row
+      const locate = h("details", { class: "repo-folder-menu res-locate" },
+        h("summary", { class: "icon-btn", text: "📍", title: "Show the folder this repo is under, on the map or in the mind map",
+          "aria-label": `Show the folder of ${r.title} in folders, map or mind map` }),
+        h("div", { class: "repo-folder-menu-list", role: "menu" },
+          h("button", { type: "button", class: "btn small", text: "🌳 In its folder", disabled: !spot.folders.length, onclick: () => this.locate(spot, "tree") }),
+          h("button", { type: "button", class: "btn small", text: "🗺 On the map", disabled: !spot.folders.length, onclick: () => this.locate(spot, "map") }),
+          h("button", { type: "button", class: "btn small", text: "🧠 In the mind map", disabled: !spot.folders.length, onclick: () => this.locate(spot, "mind") })));
+      const star = r.pending ? null : h("button", { type: "button", class: `icon-btn repo-star${r.starred ? " on" : ""}`, text: r.starred ? "★" : "☆",
+        title: r.starred ? "Starred in 📦 Repos - click to unstar" : "Star it in 📦 Repos (shows under ★ Favourites)",
+        "aria-label": r.starred ? `Unstar ${r.title}` : `Star ${r.title}`, "aria-pressed": String(!!r.starred),
+        onclick: async () => {
+          const res = await guarded(() => api("PATCH", `/repos/${r.id}`, { starred: !r.starred }));
+          if (res) { r.starred = !!res.starred; star.textContent = r.starred ? "★" : "☆"; star.classList.toggle("on", r.starred); star.setAttribute("aria-pressed", String(r.starred)); }
+        } });
+      const folders = r.pending ? null : h("button", { type: "button", class: "icon-btn", text: "📁", title: "Resources folders it shows under (tree, map, mind map)",
+        "aria-label": `Resources folders for ${r.title}`, onclick: () => this.placeIn({ type: "repo", item: { id: r.id, title: r.title }, onDone: () => this.reload() }) });
+      const edit = r.pending ? null : h("button", { type: "button", class: "icon-btn", text: "✎", title: "Edit what it's for, your notes, 📌 keep",
+        "aria-label": `Edit ${r.title}`, onclick: () => this.openRepoEdit(r, () => this.reload()) });
+      const del = h("button", { type: "button", class: "icon-btn", text: "🗑", title: r.pending ? "Stop adding it to 📦 Repos" : "Remove from 📦 Repos",
+        "aria-label": `Remove ${r.title} from Repos`, onclick: async () => {
+          if (!window.confirm(r.pending ? `Stop adding “${r.title}” to 📦 Repos?` : `Remove “${r.title}” from 📦 Repos?\n\nIt goes from Repos and from every folder it shows under. Paste its address again any time to add it back.`)) return;
+          const ok = await guarded(() => api("DELETE", r.pending ? `/repos/sources/${r.source_id}` : `/repos/${r.id}`), "Removed from Repos");
+          if (ok) { this.tree = null; this.reload(); }
+        } });
+      const kind = r.kind === "gist" ? "Gist" : r.kind === "doc" ? "Docs" : "Repo";
+      return h("li", { class: "res-row res-row-repo", "data-repo": String(r.id || `s${r.source_id}`) },
+        h("span", { class: "repo-avatar repo-avatar-none res-badge", text: "📦" }),
+        h("div", { class: "res-main" },
+          h("a", { href: safeUrl(r.url), target: "_blank", rel: "noopener noreferrer", class: "res-title", title: r.url, text: r.title }),
+          h("div", { class: "res-meta muted small" },
+            h("span", { text: r.host || "github.com" }), h("span", { class: "repo-badge", text: `📦 ${kind}` }),
+            r.pending ? h("span", { text: r.error ? `⚠ ${r.error}` : "⏳ waiting for the Repos check" }) : null,
+            !r.pending && r.stars ? h("span", { text: `★ ${Number(r.stars).toLocaleString()}` }) : null,
+            r.language ? h("span", { text: r.language }) : null,
+            where ? h("span", { title: "Folder", text: `📁 ${where}` }) : null,
+            r.keep ? h("span", { title: "Kept where you put it - ↻ Sort again won't move it", text: "📌 kept" }) : null),
+          r.summary || r.description ? h("p", { class: "res-summary small", text: r.summary || r.description }) : null,
+          r.notes ? h("p", { class: "res-notes small", text: r.notes }) : null),
+        h("span", { class: "res-actions" }, locate, star, folders, edit, del));
     },
     /** The list is showing (not the category tiles) - selecting only makes sense there. */
     listing() {
@@ -1314,17 +1546,19 @@
       };
       fill(bar,
         h("strong", { text: `${n} selected` }),
-        h("button", { type: "button", class: "btn small", text: "Tick all shown", onclick: () => { this.items.forEach((r) => this.selected.add(r.id)); this.reload(); } }),
+        h("button", { type: "button", class: "btn small", text: "Tick all shown", onclick: () => { this.items.forEach((r) => { if (r.type !== "repo") this.selected.add(r.id); }); this.reload(); } }),
         n ? h("button", { type: "button", class: "btn small", text: "Untick all", onclick: () => { this.selected.clear(); this.reload(); } }) : null,
         this.meta.categories.length ? cat : null,
         h("button", { type: "button", class: "btn small primary", text: "＋ Add to category", disabled: !this.meta.categories.length, onclick: () => run("add", true) }),
         h("button", { type: "button", class: "btn small", text: "− Remove from category", disabled: !this.meta.categories.length, onclick: () => run("remove", true) }),
+        h("button", { type: "button", class: "btn small", text: "📁 Folders…", title: "Put the ticked links in folders or take them out (they're kept there)",
+          onclick: () => { if (!n) { toast("Tick some links first", true); return; } this.placeMany([...this.selected], () => { this.selected.clear(); this.refreshAll(); }, "link"); } }),
         h("button", { type: "button", class: "btn small", text: "★ Favourite", onclick: () => run("favourite") }),
         h("button", { type: "button", class: "btn small", text: "☆ Unfavourite", onclick: () => run("unfavourite") }),
         h("button", { type: "button", class: "btn small danger", text: "🗑 Delete", onclick: () => run("delete") }));
     },
 
-    renderShellKeep() { /* the quick bar shows favourites: redraw the header without losing the list */
+    renderShellKeep() { /* redraw the header (e.g. after ★ changes) without losing the list */
       const keep = $("#resBody");
       const count = $("#resCount") ? $("#resCount").textContent : "";
       this.renderShell();
@@ -1352,12 +1586,13 @@
       const notes = h("textarea", { rows: 3, maxlength: 4000, "aria-label": "Notes", placeholder: "Your notes (where you got to, logins to remember…)" });
       notes.value = r.notes || "";
       const ticks = this.meta.categories.map((c) => ({ c, box: h("input", { type: "checkbox", checked: (r.categories || []).includes(c.id) }) }));
+      const keep = h("input", { type: "checkbox", checked: !!r.keep });
       const err = h("p", { class: "error small" });
       this.dialog(`Edit ${r.title}`, (dlg) => h("form", { class: "form", onsubmit: async (e) => {
         e.preventDefault();
         try {
           await api("PATCH", `/resources/${r.id}`, { title: title.value.trim() || r.title, kind: kind.value, summary: summary.value.trim(), notes: notes.value,
-            category_ids: ticks.filter((t) => t.box.checked).map((t) => t.c.id) });
+            category_ids: ticks.filter((t) => t.box.checked).map((t) => t.c.id), keep: keep.checked });
           dlg.close();
           this.refreshAll();
         } catch (ex) { err.textContent = ex.message; }
@@ -1367,10 +1602,75 @@
         h("label", null, "What it's for ", summary), h("label", null, "Your notes ", notes),
         h("p", { class: "small", text: "Categories (your choice is kept - automatic sorting won't change it):" }),
         h("ul", { class: "repo-folder-ticks res-cat-ticks" }, ticks.map((t) => h("li", null, h("label", null, t.box, ` ${t.c.emoji} ${t.c.name}`)))),
+        h("label", { class: "repo-tick res-keep-tick" }, keep, " 📌 Keep it in the folders it's in - ↻ Sort again won't move it"),
+        h("div", { class: "form-actions res-edit-more" },
+          h("button", { type: "button", class: "btn small", text: "📁 Folders…", onclick: () => { dlg.close(); this.placeIn({ type: "link", item: r, onDone: () => this.refreshAll() }); } })),
         err,
         h("div", { class: "form-actions" },
           h("button", { type: "button", class: "btn", text: "Cancel", onclick: () => dlg.close() }),
           h("button", { type: "submit", class: "btn primary", text: "Save" }))));
+    },
+
+    /** ✎ A repo in Resources: your "what it's for" and notes (GitHub's own description stays), and 📌 keep. */
+    openRepoEdit(rp, after = null) {
+      const summary = h("textarea", { rows: 2, maxlength: 600, "aria-label": "What it's for", placeholder: rp.description || "What it's for and what you get out of it" });
+      summary.value = rp.summary || "";
+      const notes = h("textarea", { rows: 3, maxlength: 4000, "aria-label": "Notes", placeholder: "Your notes (what to try, where you got to…)" });
+      notes.value = rp.notes || "";
+      const keep = h("input", { type: "checkbox", checked: !!rp.keep });
+      const err = h("p", { class: "error small" });
+      this.dialog(`Edit ${rp.title}`, (dlg) => h("form", { class: "form", onsubmit: async (e) => {
+        e.preventDefault();
+        try {
+          await api("PATCH", `/resources/repo-meta/${rp.id}`, { summary: summary.value.trim(), notes: notes.value, keep: keep.checked });
+          dlg.close(); toast("Saved"); this.tree = null;
+          if (after) await after(); else this.reload();
+        } catch (ex) { err.textContent = ex.message; }
+      } },
+        h("h3", { text: `✎ 📦 ${rp.title}` }),
+        rp.description ? h("p", { class: "muted small", text: `On GitHub: ${rp.description}` }) : null,
+        h("p", { class: "muted small", text: "The name comes from GitHub and can't be changed here; everything else is yours." }),
+        h("label", null, "What it's for ", summary), h("label", null, "Your notes ", notes),
+        h("label", { class: "repo-tick res-keep-tick" }, keep, " 📌 Keep it in the folders it's in - ↻ Sort again won't move it"),
+        h("div", { class: "form-actions res-edit-more" },
+          h("button", { type: "button", class: "btn small", text: "📁 Folders…", onclick: () => { dlg.close(); this.placeIn({ type: "repo", item: rp, onDone: () => (after ? after() : this.reload()) }); } })),
+        err,
+        h("div", { class: "form-actions" },
+          h("button", { type: "button", class: "btn", text: "Cancel", onclick: () => dlg.close() }),
+          h("button", { type: "submit", class: "btn primary", text: "Save" }))));
+    },
+    /** ↻ Sort again: what will move first (and undo of the last sort), then categories + folders. */
+    async openSortAgain() {
+      const pv = await guarded(() => api("POST", "/resources/reclassify?preview=true"));
+      if (!pv) return;
+      const err = h("p", { class: "error small" });
+      const moving = pv.links + pv.repos;
+      const ex = pv.examples.map((x) => h("li", null, `${x.type === "repo" ? "📦 " : ""}${x.title} → 📁 ${x.to.join(" + ")}`,
+        h("span", { class: "muted", text: x.from.length ? ` (was ${x.from.join(" + ")})` : " (was in no folder)" })));
+      const done = () => { this.tree = null; this.refreshAll(); };
+      this.dialog("Sort again", (dlg) => h("form", { class: "form", onsubmit: async (e) => {
+        e.preventDefault();
+        try {
+          const r = await api("POST", "/resources/reclassify");
+          dlg.close();
+          toast(`Sorted ${r.sorted.toLocaleString()} link(s) into categories · filed ${r.links_moved} link(s) and ${r.repos_moved} repo(s) into folders`);
+          done();
+        } catch (ex2) { err.textContent = ex2.message; }
+      } },
+        h("h3", { text: "↻ Sort again" }),
+        h("p", { class: "small", text: moving ? `${pv.links.toLocaleString()} link(s) and ${pv.repos.toLocaleString()} repo(s) go into the topic folders that fit them - in the tree, the map and the mind map.`
+          : "Everything you didn't place yourself is already where it fits - nothing moves between folders." }),
+        h("p", { class: "muted small", text: `Left where you put them: ${pv.kept_links.toLocaleString()} link(s) and ${pv.kept_repos.toLocaleString()} repo(s) (📌). Categories are sorted again too, except the ones you set.` }),
+        ex.length ? h("ul", { class: "res-sort-list small" }, ex) : null,
+        moving > ex.length ? h("p", { class: "muted small", text: `…and ${(moving - ex.length).toLocaleString()} more.` }) : null,
+        err,
+        h("div", { class: "form-actions" },
+          pv.last_sort ? h("button", { type: "button", class: "btn", text: `↶ Undo last sort (${relTime(pv.last_sort)})`, onclick: async () => {
+            const r = await guarded(() => api("POST", "/resources/reclassify/undo"));
+            if (r) { dlg.close(); toast(`Put back ${r.links} link(s) and ${r.repos} repo(s) as they were`); done(); }
+          } }) : null,
+          h("button", { type: "button", class: "btn", text: "Cancel", onclick: () => dlg.close() }),
+          h("button", { type: "submit", class: "btn primary", text: "Sort now" }))));
     },
 
     async openAdd(folderId = null) {
@@ -1396,11 +1696,15 @@
           const r = await api("POST", "/resources/batch", { lines, read_pages: read.checked, auto_file: !where.value,
             ...(where.value ? { folder_id: Number(where.value) } : {}), ...(cat.value ? { category_id: Number(cat.value) } : {}) });
           err.textContent = "";
-          fill(log, r.results.map((x) => h("li", { class: x.status === "added" ? "status-ok" : x.status === "duplicate" ? "muted" : "status-err",
+          const repoText = (x) => `📦 ${x.repo} → ${x.repo_state === "queued" ? "added to Repos" : x.repo_state === "full" ? "Repos is full (1,000 sources) - not added"
+            : "already in Repos"}${(x.folders || []).length ? ` · shown under 📁 ${x.folders.join(" + ")}` : ""}`;
+          fill(log, r.results.map((x) => h("li", { class: x.status === "added" || (x.status === "repo" && x.repo_state !== "full") ? "status-ok" : x.status === "duplicate" ? "muted" : "status-err",
             text: `${x.status === "added" ? `✓ ${x.title} · ${this.kindLabel(x.kind)}${(x.folders || []).length ? ` → 📁 ${x.folders.join(" + ")}` : " → not filed yet"}`
+              : x.status === "repo" ? repoText(x)
               : x.status === "duplicate" ? (where.value ? "Already here - also put in this folder" : "Already here") : x.detail} — ${x.line}` })));
           box.value = "";
-          toast(`Added ${r.added} link(s)${r.duplicates ? `, ${r.duplicates} already here` : ""}${r.pages_read ? ` · read ${r.pages_read} page(s)` : ""}`);
+          toast(`Added ${r.added} link(s)${r.repos ? `, ${r.repos} GitHub repo(s) to 📦 Repos` : ""}${r.duplicates ? `, ${r.duplicates} already here` : ""}${r.pages_read ? ` · read ${r.pages_read} page(s)` : ""}`);
+          if (r.repos) this.updateReposBadge();
           this.tree = null;
           this.refreshAll();
         } catch (ex) { err.textContent = ex.message; }
@@ -1411,6 +1715,7 @@
         h("label", { class: "repo-tick" }, read, " 📖 Read each page to name, describe and sort it (contacts those websites; up to 20 links)"),
         h("label", { class: "repo-tick" }, "Category ", cat),
         h("p", { class: "muted small", text: "✨ Automatic: each link goes into the topics that fit it - next to other links from the same site, by its title and the page's own description, its category and its type (training also goes under Learn & Practice). It then shows in the tree, map and mind map. You can move it any time." }),
+        h("p", { class: "muted small", text: "📦 A GitHub repo's own address (github.com/owner/repo) goes to 📦 Repos instead, and shows as a repo under the same topics. A file, wiki page or release inside a repo stays a link." }),
         log, err,
         h("div", { class: "form-actions" },
           h("button", { type: "button", class: "btn", text: "Close", onclick: () => dlg.close() }),
@@ -1485,7 +1790,7 @@
           const r = await api("POST", "/resources/import", { html, skip_folders: skip, make_folders: keepFolders.checked, ...(cat.value ? { category_id: Number(cat.value) } : {}) });
           fill(step);
           this.tree = null;
-          fill(out, h("p", { class: "status-ok", text: `✓ ${r.added.toLocaleString()} link(s) added${r.folders_made ? ` in ${r.folders_made.toLocaleString()} folder(s)` : ""}, ${(r.duplicates || 0).toLocaleString()} already here, ${(r.left_out || 0).toLocaleString()} left out with their folders, ${(r.invalid || 0).toLocaleString()} without a web link.` }),
+          fill(out, h("p", { class: "status-ok", text: `✓ ${r.added.toLocaleString()} link(s) added${r.folders_made ? ` in ${r.folders_made.toLocaleString()} folder(s)` : ""}, ${(r.duplicates || 0).toLocaleString()} already here, ${r.repos ? `${r.repos.toLocaleString()} GitHub repo(s) sent to 📦 Repos, ` : ""}${(r.left_out || 0).toLocaleString()} left out with their folders, ${(r.invalid || 0).toLocaleString()} without a web link.` }),
             h("p", { class: "muted", text: "Have a look through the categories - anything you move by hand stays where you put it." }));
           go.hidden = true;
           this.refreshAll();
@@ -1586,6 +1891,16 @@
   // 📦 Repos lives in Resources: hide its top tab, and whenever the app switches to Repos (restoring it as the last tab -
   // however late that lands on a slow phone - or code calling setMode("repos")), show Resources › 📦 Repos instead.
   // Hooked to the moment the mode is applied (#app's class), not to a timer.
+  // the toolbar's ＋ / ⚙ / More filters menus close on a click elsewhere or Esc (only one open at a time)
+  const TOOL_MENUS = "#resourcesView .res-top-menu[open], #resourcesView .res-more-filters[open]";
+  document.addEventListener("click", (e) => {
+    document.querySelectorAll(TOOL_MENUS).forEach((d) => { if (!d.contains(e.target)) d.open = false; });
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    document.querySelectorAll(TOOL_MENUS).forEach((d) => { d.open = false; d.querySelector("summary")?.focus(); });
+  });
+
   view.applyReposTab();
   const appEl = document.getElementById("app");
   const toReposView = () => {

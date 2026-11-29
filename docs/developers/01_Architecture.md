@@ -330,6 +330,20 @@ History imports use the same storage path but **never** fire events: no webhooks
 | Read later | `app/readlater.py`, `app/api/extras.py` (`/readlater`, `/articles/{id}/save`), `PUT /integrations/readlater` | Obsidian / Markdown are built in the browser. |
 
 
+## 1.5.0 additions
+
+| Module | Change |
+|---|---|
+| `app/cve_classify.py` | New category `mcp` (MCP servers, clients, SDKs, gateways; CPE vendor `modelcontextprotocol`, no `*:mcp*` so Microchip MCP chips don't match). `reclassify_all()` shared by the background re-classifier and the pack upgrade |
+| `app/collection_packs.py` | *CVEs: MCP* collection; rule field `feed_url` (rule only created when that feed is followed); `PACK_RULES_REV` 3 with `ADDED_COLLECTIONS` (collections a pack gained, added once to databases that have the rest of the pack) |
+| `app/api/automation.py` | `_install_collection()` / `_feed_for()`; `upgrade_pack_rules()` adds new collections and re-classifies CVEs when a new category is seeded; the pack list ignores `feed_url` rules for sources you don't follow |
+| `app/resources.py` | `repo_of()` (a GitHub repo's own address), `queue_repo()` (queued `repo_sources` row, no GitHub request), `heal_repo_names()`, `keep_links()` / `keep_repos()`, `plan_sort()` / `apply_sort()` / undo for ↻ Sort again filing folders |
+| `app/api/resources.py` | `GET /resources?with_repos=true` (one sorted, paged list of links, repos and queued sources), `keep` on links, `PATCH /resources/repo-meta/{repo_id}`, `POST /resources/reclassify[?preview=true]`, `POST /resources/reclassify/undo` |
+| `app/db.py` | `resources.folders_manual`, table `resource_repo_meta (full_name, summary, notes, keep)`; a one-time migration marks everything already in a folder as kept (`sync_state.resource_folders_kept_seeded`) |
+| `static/resources.js`, `static/repos.js`, `static/sources.css` | One toolbar (＋ menu, ⚙ menu, one search), 📦 Repos views as a sub-row with ⏷ More filters, filters only on list views, one swipeable view row on phones; `FW.repos.onScreen()` fixes Repos auto-refresh |
+| `static/sources.js` | Videos Sort is a plain single-choice drop-down (date choices included) |
+| `static/app.js`, `static/index.html` | Top Repos tab removed (hidden; not in ⚙ Arrange tabs or Ctrl+K) |
+
 ## 1.4.0 additions
 
 | Module | Change |

@@ -5,6 +5,67 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.5.0] — 2026-11-30
+
+### Added
+- **MCP vulnerabilities.** A new CVE-tracking category, **MCP (Model Context Protocol)** (Settings → CVE tracking), tags
+  CVEs whose description names an MCP server, client, SDK, gateway, proxy, tool or "Model Context Protocol". Chip names
+  like Microchip's MCP2200 don't match. Stored CVEs are re-classified once on start.
+- **New collection *CVEs: MCP*** (CVE pack): articles naming a CVE in the MCP category, articles with "MCP" in the
+  headline that are about a flaw or an attack (plain MCP product news stays out), and everything from
+  [The Vulnerable MCP Project](https://vulnerablemcp.info/) if you follow it. Installs that already have the CVE pack
+  get the new collection once on start (`pack_rules_rev` 3).
+  - Pack rules can now be limited to one source by address (`feed_url`). Such a rule is only created when you follow
+    that source, and the pack list doesn't count it as missing when you don't.
+  - The Vulnerable MCP Project has no RSS feed: add it as a website feed (page reader) if you want it.
+- **Resources: a GitHub repo you add becomes a repo, not a website.** A repo's own address
+  (`github.com/<owner>/<repo>`, also with `/tree/<branch>`, `?tab=…` or `#readme`) pasted into ＋ or found in a
+  bookmarks import is followed in 📦 Repos (queued; the Repos background sync fills it in, no GitHub request while
+  adding) and shown under the topic folders it fits. Files, wiki pages and releases inside a repo, profiles, topic
+  pages and GitHub Pages sites stay ordinary links. A repo GitHub renamed keeps its folders.
+- **Resources: edit, move, file or delete any link or repo wherever it shows.**
+  - ☰ All links lists **every repo in 📦 Repos with your links**, sorted together; repos still waiting for the GitHub
+    check show at once as ⏳ (or ⚠ with the reason). Search, the folder list and *Type → Repo* include repos.
+  - Links gained 📁 (folders); repos gained ✎ (*what it's for* + notes; GitHub's description stays) next to 📍 ★ 📁 🗑.
+  - 🗺 Map leaves and the tree's repo rows have the ⋯ menu, with **⇢ Move to…**, ★ and ✎ Edit.
+  - ☑ Select gained **📁 Folders…**; a folder's ＋ Add… → 📦 Repos… ticks repos in or out and adds new ones from
+    GitHub; Repos cards gained 🧠 (pick Resources folders) and ☑ Select → 🧠 Resources folders….
+- **↻ Sort again also files folders** (so the tree, map and mind map follow): every link and repo you didn't put in a
+  folder yourself goes to the topic folders that fit it best. It shows what will move first, and **↶ Undo last sort**
+  puts the folders back. Anything you place yourself is **📌 kept**; untick *Keep it where I put it* to let Sort again
+  file it. On upgrade, everything already in a folder counts as placed by you.
+
+### Changed
+- **Resources has one tidy toolbar.**
+  - **One ＋** menu: *🔗 Links or GitHub repo links…*, *📦 From GitHub: owners, topics, stars, gists…* and
+    *⇪ Import a bookmarks file…*.
+  - **One ⚙** menu: ↻ Sort again…, 🗂 Categories… and 📦 GitHub sources & token… (⚠ when a GitHub source has a problem).
+  - **One search box:** in 📦 Repos it searches repos; anywhere else it finds any link or repo.
+  - 📦 Repos has no second toolbar: its views are a quieter row under the 📦 Repos tab, then Topics, Language, Sort,
+    **⏷ More filters** (Type, Stars, ★ Starred, Hide archived, Hide forks, with a count) and ☑ Select.
+  - Filters show only where they do something (the link list); the tree, map, mind map and Launchpad have none.
+  - Phones: the view buttons are one row you swipe sideways; ＋ and ⚙ stay visible while filters fold behind ☰ Filters.
+- **The top 📦 Repos tab is gone for good.** 📦 Repos lives inside 🔗 Resources; it's no longer in Ctrl+K or
+  ⚙ Arrange tabs, and *Show Repos as its own tab too* was removed.
+- **Resources: the Quick bar is gone** (favourites and recently opened). ★ favourites are still in ★ Launchpad, the
+  ★ Favourites filter and Ctrl+K.
+- **Videos: the Sort menu works like a normal drop-down.** The box shows what you picked, including
+  *🕘 Last 24 hours* and a custom range (*📅 23 Nov 2026 – 29 Nov 2026*); *📅 Change dates…* edits a set range, and
+  picking a sort again goes back to every date. A date choice lists the newest added first.
+
+### Fixed
+- 📦 Repos didn't refresh by itself while new GitHub sources were being checked (its "is the screen showing?" check
+  could never be true).
+- ⚙ Arrange tabs no longer lists hidden tabs.
+
+### API and database
+- `resources.folders_manual` and table `resource_repo_meta (full_name, summary, notes, keep)`; the migration seeds both
+  from the current folders, once.
+- `GET /api/v1/resources?with_repos=true` (one sorted, paged list of links, repos and queued repo sources);
+  `keep` on links (GET / PATCH) and repos; `PATCH /api/v1/resources/repo-meta/{repo_id}`;
+  `POST /api/v1/resources/reclassify?preview=true`, `POST /api/v1/resources/reclassify` (also `links_moved`,
+  `repos_moved`; audit-logged), `POST /api/v1/resources/reclassify/undo`. Folder add / move / remove calls mark items kept.
+
 ## [1.4.0] — 2026-11-26
 
 ### Added

@@ -401,3 +401,139 @@ def test_auto_file_into_topics(authed, monkeypatch):
     assert len(calls) == 20 and "https://newsite.example/mem" not in calls
     assert authed.post("/api/v1/resources/batch", json={"lines": ["https://x.example/"], "folder_id": 999999}).status_code == 404
     assert off and dfir
+
+
+def test_all_links_lists_repos(authed, monkeypatch):
+    """☰ All links (with_repos): every repo in 📦 Repos and every repo still waiting for its check is listed with the links,
+    sorted together, searchable, filtered by folder and ★; filters repos can't match leave them out."""
+    from app import github
+    from app.db import get_db, now
+    monkeypatch.setattr(github.repo_sync, "maybe_start", lambda: None)
+    authed.post("/api/v1/resources/batch", json={"lines": ["Bandit | https://overthewire.org/wargames/bandit/"]})
+    with get_db() as db:
+        rid = db.execute("INSERT INTO repos (full_name, owner, name, description, starred, added_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)",
+                         ("EricZimmerman/evtx", "EricZimmerman", "evtx", "C# evtx parser", now() + 5, now())).lastrowid
+    fid = authed.post("/api/v1/resources/folders", json={"name": "Forensics"}).json()["id"]
+    authed.post("/api/v1/resources/batch", json={"folder_id": fid, "lines": ["https://github.com/OJ/gobuster"]})   # queued, not checked yet
+    out = authed.get("/api/v1/resources?with_repos=true&sort=title").json()
+    assert out["total"] == 3 and out["repos"] == 2 and out["waiting"] == 1
+    assert [x["title"] for x in out["items"]] == ["Bandit", "EricZimmerman/evtx", "OJ/gobuster"]
+    evtx, gob = out["items"][1], out["items"][2]
+    assert evtx["type"] == "repo" and evtx["id"] == rid and evtx["starred"] and evtx["url"] == "https://github.com/EricZimmerman/evtx"
+    assert gob["type"] == "repo" and gob["pending"] and gob["id"] is None and gob["folders"] == [fid]
+    newest = authed.get("/api/v1/resources?with_repos=true&sort=added&limit=1").json()
+    assert newest["items"][0]["title"] == "EricZimmerman/evtx" and newest["total"] == 3                      # sorted together, paged
+    assert [x["title"] for x in authed.get("/api/v1/resources?with_repos=true&q=evtx parser").json()["items"]] == ["EricZimmerman/evtx"]
+    assert [x["title"] for x in authed.get(f"/api/v1/resources?with_repos=true&folder_id={fid}&include_sub=true").json()["items"]] == ["OJ/gobuster"]
+    assert [x["title"] for x in authed.get("/api/v1/resources?with_repos=true&favourite=true").json()["items"]] == ["EricZimmerman/evtx"]
+    assert [x["title"] for x in authed.get("/api/v1/resources?with_repos=true&kind=repo").json()["items"]] == ["EricZimmerman/evtx", "OJ/gobuster"]
+    assert authed.get("/api/v1/resources?with_repos=true&status=todo").json()["total"] == 0                   # repos have no status
+    assert authed.get("/api/v1/resources?with_repos=true&q=%25' OR 1=1 --").json()["total"] == 0               # injection-safe
+    assert authed.get("/api/v1/resources").json()["total"] == 1                                                # links only without it
+
+
+def test_sort_again_files_folders_but_keeps_yours(authed, monkeypatch):
+    """↻ Sort again puts links and repos you didn't place into the folders that fit (preview first, undo after); a link
+    or repo you added to a folder, moved or ticked yourself stays put. Repo notes in Resources are editable."""
+    from app import github
+    from app.db import get_db, now
+    monkeypatch.setattr(github.repo_sync, "maybe_start", lambda: None)
+    wifi = authed.post("/api/v1/resources/folders", json={"name": "Wireless"}).json()["id"]
+    other = authed.post("/api/v1/resources/folders", json={"name": "Misc stuff"}).json()["id"]
+    authed.post("/api/v1/resources/batch", json={"auto_file": False, "lines": ["Wireless cracking guide | https://example.org/wifi"]})
+    authed.post("/api/v1/resources/batch", json={"folder_id": other, "lines": ["Wireless pentest notes | https://example.net/air"]})
+    items = {i["title"]: i for i in authed.get("/api/v1/resources/tree").json()["items"]}
+    loose, mine = items["Wireless cracking guide"], items["Wireless pentest notes"]
+    assert not loose["keep"] and loose["folders"] == [] and mine["keep"] and mine["folders"] == [other]
+    with get_db() as db:
+        rid = db.execute("INSERT INTO repos (full_name, owner, name, description, added_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                         ("acme/wireless-tools", "acme", "wireless-tools", "Wireless auditing", now(), now())).lastrowid
+    pv = authed.post("/api/v1/resources/reclassify?preview=true").json()
+    assert pv["links"] == 1 and pv["repos"] == 1 and pv["kept_links"] == 1 and pv["last_sort"] is None
+    assert {e["title"] for e in pv["examples"]} == {"Wireless cracking guide", "acme/wireless-tools"}
+    assert all(e["to"] == ["Wireless"] for e in pv["examples"])
+    assert authed.get("/api/v1/resources/tree").json()["items"][0]["folders"] in ([], [other])    # preview changed nothing
+    out = authed.post("/api/v1/resources/reclassify").json()
+    assert out["links_moved"] == 1 and out["repos_moved"] == 1
+    items = {i["title"]: i for i in authed.get("/api/v1/resources/tree").json()["items"]}
+    assert items["Wireless cracking guide"]["folders"] == [wifi] and items["Wireless pentest notes"]["folders"] == [other]
+    assert [wifi, rid] in authed.get("/api/v1/resources/repos").json()["links"]
+    assert authed.post("/api/v1/resources/reclassify?preview=true").json()["links"] == 0          # nothing left to move
+    undo = authed.post("/api/v1/resources/reclassify/undo").json()
+    assert undo["links"] == 1 and undo["repos"] == 1
+    assert {i["title"]: i for i in authed.get("/api/v1/resources/tree").json()["items"]}["Wireless cracking guide"]["folders"] == []
+    assert authed.get("/api/v1/resources/repos").json()["links"] == []
+    # moving it yourself keeps it there; un-ticking "keep" lets Sort again file it again
+    authed.post(f"/api/v1/resources/folders/{other}/items", json={"resource_ids": [loose["id"]], "action": "add"})
+    assert authed.post("/api/v1/resources/reclassify?preview=true").json()["links"] == 0
+    assert authed.patch(f"/api/v1/resources/{loose['id']}", json={"keep": False}).json()["keep"] is False
+    assert authed.post("/api/v1/resources/reclassify?preview=true").json()["links"] == 1
+    # a repo: notes + keep from Resources; your notes are searchable in All links
+    m = authed.patch(f"/api/v1/resources/repo-meta/{rid}", json={"summary": "Kit for <b>Wi-Fi</b> audits", "notes": "try on lab AP", "keep": True}).json()
+    assert m == {"id": rid, "full_name": "acme/wireless-tools", "summary": "Kit for <b>Wi-Fi</b> audits", "notes": "try on lab AP", "keep": True}
+    assert authed.post("/api/v1/resources/reclassify?preview=true").json()["repos"] == 0
+    hit = authed.get("/api/v1/resources?with_repos=true&q=lab AP").json()["items"]
+    assert [h["title"] for h in hit] == ["acme/wireless-tools"] and hit[0]["notes"] == "try on lab AP" and hit[0]["keep"]
+    assert authed.patch("/api/v1/resources/repo-meta/999999", json={"notes": "x"}).status_code == 404
+    assert authed.patch(f"/api/v1/resources/repo-meta/{rid}", json={"summary": "x" * 601}).status_code == 422
+    assert authed.patch(f"/api/v1/resources/repo-meta/{rid}", json={"bogus": 1}).status_code == 422
+    csrf = authed.headers.pop("X-CSRF-Token", None)
+    try:
+        assert authed.post("/api/v1/resources/reclassify").status_code == 403
+        assert authed.post("/api/v1/resources/reclassify/undo").status_code == 403
+        assert authed.patch(f"/api/v1/resources/repo-meta/{rid}", json={"notes": "x"}).status_code == 403
+    finally:
+        if csrf:
+            authed.headers["X-CSRF-Token"] = csrf
+
+
+def test_github_repo_links_go_to_repos(authed, monkeypatch):
+    """📦 A GitHub repo's own address isn't stored as a website: it's queued in Repos (no GitHub request here) and linked to
+    the topic it was added to / fits. Pages inside a repo, profiles and GitHub Pages sites stay ordinary links."""
+    from app import github
+    from app.db import get_db
+    started = []
+    monkeypatch.setattr(github.repo_sync, "maybe_start", lambda: started.append(1))
+    assert resources.repo_of("https://github.com/OJ/gobuster") == "OJ/gobuster"
+    assert resources.repo_of("https://www.github.com/OJ/gobuster/tree/master?tab=readme-ov-file#readme") == "OJ/gobuster"
+    for url in ("https://github.com/OJ/gobuster/blob/master/README.md", "https://github.com/OJ", "https://github.com/topics/dfir",
+                "https://oj.github.io/gobuster", "https://gitlab.com/a/b", "https://github.com/OJ/gobuster/wiki/Home",
+                "https://github.com/orgs/OWASP", "https://notgithub.com/a/b"):
+        assert resources.repo_of(url) is None, url
+    fid = authed.post("/api/v1/resources/folders", json={"name": "Offensive Security"}).json()["id"]
+    r = authed.post("/api/v1/resources/batch", json={"folder_id": fid, "lines": [
+        "https://github.com/OJ/gobuster", "Gobuster docs | https://github.com/OJ/gobuster/blob/master/README.md",
+        "https://github.com/OJ/gobuster?tab=readme-ov-file"]}).json()
+    assert r["repos"] == 2 and r["repos_queued"] == 1 and r["added"] == 1 and started == [1]
+    assert [x["status"] for x in r["results"]] == ["repo", "added", "repo"]
+    assert r["results"][0]["repo_state"] == "queued" and r["results"][2]["repo_state"] == "exists"
+    assert r["results"][0]["folders"] == ["Offensive Security"]
+    with get_db() as db:
+        assert [tuple(x) for x in db.execute("SELECT kind, value, next_fetch FROM repo_sources")] == [("repo", "OJ/gobuster", None)]
+        assert [tuple(x) for x in db.execute("SELECT folder_id, full_name FROM resource_folder_repos")] == [(fid, "OJ/gobuster")]
+        assert db.execute("SELECT COUNT(*) FROM resources WHERE url LIKE 'https://github.com/OJ/gobuster%'").fetchone()[0] == 1  # only the README
+    # bookmark import: a repo in a bookmark folder goes to Repos and shows under that folder
+    html = ('<DL><p><DT><H3>Tools</H3><DL><p><DT><A HREF="https://github.com/EricZimmerman/evtx">evtx</A>'
+            '<DT><A HREF="https://example.org/x">x</A></DL><p></DL><p>')
+    out = authed.post("/api/v1/resources/import", json={"html": html}).json()
+    assert out["repos"] == 1 and out["added"] == 1
+    with get_db() as db:
+        assert db.execute("SELECT f.name FROM resource_folder_repos r JOIN resource_folders f ON f.id = r.folder_id "
+                          "WHERE r.full_name = 'EricZimmerman/evtx'").fetchone()[0] == "Tools"
+
+
+def test_renamed_repo_keeps_its_topics(authed, monkeypatch):
+    """A repo queued from Resources that GitHub knows under a new name: once Repos stores it, its topic links follow."""
+    from app import github
+    from app.db import get_db, now
+    monkeypatch.setattr(github.repo_sync, "maybe_start", lambda: None)
+    fid = authed.post("/api/v1/resources/folders", json={"name": "Sysmon"}).json()["id"]
+    authed.post("/api/v1/resources/batch", json={"folder_id": fid, "lines": ["https://github.com/microsoft/SysmonForLinux"]})
+    assert authed.get("/api/v1/resources/repos").json()["links"] == []          # not filled in yet
+    with get_db() as db:                                                        # what the Repos sync does after GitHub answers
+        rid = db.execute("INSERT INTO repos (full_name, owner, name, added_at, updated_at) VALUES ('microsoft/Sysmon-Linux', "
+                         "'microsoft', 'Sysmon-Linux', ?, ?)", (now(), now())).lastrowid
+        db.execute("UPDATE repo_sources SET value = 'microsoft/Sysmon-Linux' WHERE value = 'microsoft/SysmonForLinux'")
+    assert authed.get("/api/v1/resources/repos").json()["links"] == [[fid, rid]]
+    with get_db() as db:
+        assert [r[0] for r in db.execute("SELECT full_name FROM resource_folder_repos")] == ["microsoft/Sysmon-Linux"]

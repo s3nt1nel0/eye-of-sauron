@@ -1,7 +1,7 @@
 # User guide
 
 *A simple, plain-language guide to what Eye of Sauron does and how to use it.*
-*Written for version 1.4. This guide is updated with every release. For detailed setup, administration and troubleshooting, see the [administrator docs](../admins/02_Operations.md).*
+*Written for version 1.5. This guide is updated with every release. For detailed setup, administration and troubleshooting, see the [administrator docs](../admins/02_Operations.md).*
 
 ---
 
@@ -33,7 +33,7 @@ anywhere to jump straight to a saved site):
 | 📰 **Articles** | Reading articles, like an email inbox for news. Includes the 🎭 Threat actors filter. |
 | 📊 **Dashboards** | Charts and numbers: what's trending, which threats are active, CVE tracking, MITRE ATT&CK / ATLAS matrices. |
 | 📺 **Videos** | YouTube channels and saved videos as a library, split into categories by topic; videos play inside the app. |
-| 📦 **Repos** | GitHub (and GitLab) projects you follow, plus gists, GitHub Docs pages and websites, in your own folders. Shown inside 🔗 Resources (📦 Repos) by default; it can be its own tab again. |
+| 📦 **Repos** | GitHub (and GitLab) projects you follow, plus gists, GitHub Docs pages and websites, in your own folders. Lives inside 🔗 Resources (📦 Repos). |
 | 🔗 **Resources** | Your bookmarks: websites, training platforms, labs, cheat sheets and tools, sorted into topics, with a ★ Launchpad. |
 | 👥 **Socials** | Posts from social media accounts you follow (Mastodon, Bluesky, Reddit, X through a bridge…). |
 | 🎙 **Podcasts** | Podcast shows and episodes, with a built-in player. |
@@ -113,7 +113,7 @@ Eye of Sauron only *reads* the mailbox: it never marks emails as read, moves or 
 - **Highlight words:** in **Settings → Appearance & reading → Highlight these words**, write the names you care about (your company, products you use, suppliers), one per line. They are marked in yellow in the list and in articles.
 - **Pictures and privacy:** pictures in articles load through your Eye of Sauron server, so the websites and their trackers don't see your device or IP address. You can switch this off (**Load images through this server**) or hide pictures altogether (**Load remote images**).
 - **Search:** use the search box at the top. It searches titles and full text.
-- **Pick your own dates:** in the date menu above the list choose **📅 Custom range…** and set *From* and *To* (or use a quick choice such as *Last 30 days*). Leave one end empty for "everything since" or "everything until" a date. **✎** next to the menu changes the dates. Videos and Podcasts have it at the bottom of their **Sort** menu (**✕ Clear custom range** removes it; Sort is outlined while a range is on), Accounts has a **📅** button in its toolbar, Dashboards have **📅 Custom range…** in *Range* (it applies to every widget), and the Threat Map has it in *Period*.
+- **Pick your own dates:** in the date menu above the list choose **📅 Custom range…** and set *From* and *To* (or use a quick choice such as *Last 30 days*). Leave one end empty for "everything since" or "everything until" a date. **✎** next to the menu changes the dates. Videos and Podcasts have it at the bottom of their **Sort** menu (in Videos the box then shows the dates and picking a sort goes back to every date; in Podcasts **✕ Clear custom range** removes it and Sort is outlined while a range is on), Accounts has a **📅** button in its toolbar, Dashboards have **📅 Custom range…** in *Range* (it applies to every widget), and the Threat Map has it in *Period*.
 - **A whole collection folder at once:** in **Collections**, click a folder's name (for example **ATT&CK**, **ATLAS**, **AI** or **CVEs**) to see every article in all of its collections together, with the same filters and sorting as any other list. The small **▾** arrow still opens and closes the folder.
 - **Layout:** drag the edges between the three panes to make them wider or narrower.
 - **Several at once:** click **☑ Select** above the list (or Ctrl/Cmd+click an article, or press `x`), tick the articles you want, then use the bar that appears: **Read**, **Unread**, **Star**, **Unstar**, or **📁 Collection…** to file them or take them out of a collection. Shift+click ticks everything between two articles, **Select all** ticks every article loaded in the list, and **Done** (or `Esc`) leaves select mode.
@@ -153,7 +153,7 @@ Set rules up in **Settings → Rules**. A rule can:
 - **AI:** offensive AI, defensive AI, AI security (attacks on AI systems) and AI news & tools.
 - **MITRE ATT&CK tactics:** one collection per stage of an attack, from reconnaissance to impact.
 - **OWASP Top 10 (2025):** one collection per category.
-- **CVEs:** articles that mention a CVE, by severity (Critical, High, Medium, Low), whether it is actively exploited or used by ransomware (CISA's KEV list), and the kind of flaw or target the OWASP list doesn't cover: remote code execution, privilege escalation, memory corruption, denial of service, edge devices & remote access, operating systems & browsers, virtualization & cloud, email servers, and AI/ML. They need the CVE data (the CVE tab downloads it).
+- **CVEs:** articles that mention a CVE, by severity (Critical, High, Medium, Low), whether it is actively exploited or used by ransomware (CISA's KEV list), and the kind of flaw or target the OWASP list doesn't cover: remote code execution, privilege escalation, memory corruption, denial of service, edge devices & remote access, operating systems & browsers, virtualization & cloud, email servers, AI/ML, and **MCP** (flaws in MCP servers and tools that AI agents use; it also collects everything from *The Vulnerable MCP Project*, vulnerablemcp.info, if you add it as a website feed). They need the CVE data (the CVE tab downloads it).
 - **Blockchain & crypto:** crypto hacks and thefts, and crypto news. Everything in a folder called **Blockchain & Crypto** counts as crypto news, and its incident write-ups (hacks, exploits, drains) are filed under hacks too.
 
 Grouped collections, such as *ATT&CK: …*, appear under one heading in the sidebar. Click the heading to open or close the group.
@@ -178,7 +178,7 @@ Grouped collections, such as *ATT&CK: …*, appear under one heading in the side
 **CVE tracking** downloads official vulnerability data (from NIST and CISA's "actively exploited" list) and lets you:
 - see how many new CVEs there are, and how severe;
 - filter by **device type**, such as edge devices (firewalls and VPNs);
-- filter by **weakness type**, such as remote code execution, the OWASP Top 10 or AI;
+- filter by **weakness type**, such as remote code execution, the OWASP Top 10, AI, or **MCP** (the protocol AI agents use to reach tools);
 - see which vulnerabilities are **actively exploited**.
 
 Turn it on in **Settings → CVE tracking**.
@@ -284,7 +284,7 @@ The line under the menus says what you're looking at, for example: *"Qilin — 8
 - **Cleaning up:** **☑ Select** → tick playlists/groups → **🗑 Delete…**.
 - **Adding just a playlist:** paste the playlist link (or the link of a video you're watching in it) into **+ Add channels or video**; only that playlist is added, not the channel.
 - **Watched videos:** press **✓** on a video (or play it) and it leaves your library view; pick **✓ Watched** in the **Status** drop-down to see them, and press **↩** there to bring one back. Turn this off with *Hide watched videos* in Settings → Appearance & reading.
-- **Videos toolbar:** **＋** (left), search, **Channels ▾**, **Topics ▾**, **Length**, **Status** (*all / Unwatched / ✓ Watched / ★ Starred*), **Sort** (date added, published, views, length, and at the bottom **🕘 Last 24 hours** - only videos published in the past day, counted from now each time the list loads - and **📅 Custom range…** to show only videos published between two dates; **✕ Show any date** / **✕ Clear custom range** removes either; the Sort box is outlined while one is on), **View** (Grid or List), then **🏷️ By topic** and **🗂️ Playlists & groups**. These two switch on and off: click one to open it, click it again to go back to the view you were in (all videos or By topic). Switching between them, and turning **🏷️ Tags** on or off, is instant: each view is kept in memory and quietly refreshed in the background.
+- **Videos toolbar:** **＋** (left), search, **Channels ▾**, **Topics ▾**, **Length**, **Status** (*all / Unwatched / ✓ Watched / ★ Starred*), **Sort** (date added, published, views, length, and at the bottom **🕘 Last 24 hours** - only videos published in the past day, counted from now each time the list loads - and **📅 Custom range…** - only videos published between two dates). It works like any drop-down: one choice at a time, and the box shows what you picked (a range shows its dates; **📅 Change dates…** edits them). Picking a sort again goes back to every date, **View** (Grid or List), then **🏷️ By topic** and **🗂️ Playlists & groups**. These two switch on and off: click one to open it, click it again to go back to the view you were in (all videos or By topic). Switching between them, and turning **🏷️ Tags** on or off, is instant: each view is kept in memory and quietly refreshed in the background.
 - **Sort** offers date added, published date, views and length (the topic view is the 🏷 By topic tab).
 - **Adding a playlist always brings every video in it.** The retention choice is for a channel's videos only. Ticking just *Follow the channel* brings its new uploads from now on, not its old videos.
 - **🏷 By topic** (next to All videos) shows a shelf per topic. *Show all →* on a shelf opens that topic; click **By topic** again to get the shelves back.
@@ -464,7 +464,11 @@ Keep the GitHub projects you care about in one place. Press **＋** (*Add from G
 Everything you'd normally keep in browser bookmarks - training platforms, labs, cheat sheets, tools, docs - sorted so you
 can find it quickly.
 
-- **Bring your bookmarks in:** press **⇪ Import bookmarks** and choose your browser's export file.
+- **The toolbar:** **＋** adds anything (links, GitHub repos, owners, topics, stars, or a bookmarks file), the search
+  box finds any link or repo (in 📦 Repos it searches the repos), and **⚙** holds ↻ Sort again, 🗂 Categories and
+  📦 GitHub sources & token. Under it are the views; filters appear only where they apply (☰ All links, or 📦 Repos).
+  On a phone the views are one row - swipe it sideways - and the filters fold behind **☰ Filters**.
+- **Bring your bookmarks in:** press **＋ → ⇪ Import a bookmarks file…** and choose your browser's export file.
   - *Chrome / Edge / Brave:* Bookmarks manager (Ctrl+Shift+O) → ⋮ (top right) → **Export bookmarks**.
   - *Firefox:* Bookmarks → Manage bookmarks → **Import and Backup** → **Export Bookmarks to HTML**.
   Your folder names help the sorting, links you already have are skipped, and the file never leaves the app.
@@ -475,6 +479,11 @@ can find it quickly.
 - **Pick how to see your links** with the buttons under the header: **🌳 Folders**, **🗺 Map**, **🗂 Categories** or
   **☰ All links**. A search, type, status, category or ★ filter always shows the matching links as a list; press
   🌳 Folders to go back to your folders (it clears those filters).
+- **☰ All links also lists every 📦 repo**, mixed in with your links by the same sort - pick *Recently added* to see
+  what you just added, repos included. A repo you've just pasted shows straight away as ⏳ *waiting for the Repos
+  check* (⚠ and the reason if GitHub doesn't have it). On a repo row: 📍 shows its folder, ★ stars it in Repos,
+  📁 picks the Resources folders it shows under, 🗑 removes it from Repos. A category, status or training filter
+  shows only links; *Type → Repo* shows the repos.
 - **🌳 Folder tree** (the first view): press ▸ to open a folder, *Open all* / *Close all*, or type in *Find* to
   narrow it down. The **⋯** next to a folder adds a subfolder, renames, moves it somewhere else, shows its links as a
   list, or deletes it (you choose: keep the links, or delete links that are only in that folder). The **⋯** next to a
@@ -489,8 +498,8 @@ can find it quickly.
   **🧠 Goes well with…** (on the map, or in a folder's ⋯ in the tree); ✎ changes the note, ✕ removes the connection.
 - **📦 Repos** (a view button in Resources): your whole Repos screen lives here now - repo folders, all repos, by topic /
   owner / language, releases, adding and following. The number on the button is new releases since you last looked.
-  The Repos tab at the top is hidden; **Show Repos as its own tab too** (in the 📦 view) brings it back. Searching in
-  Resources lists matching repos first, and Ctrl+K finds repos as well.
+  There's no separate Repos tab at the top any more - every repo is also in ☰ All links, search, the folder tree, the
+  map and the mind map, and Ctrl+K finds repos as well.
 - **Change a link from the mind map:** press **⋯** next to a link (or repo) in the side panel. **📁 Folders…** lists
   every folder with a tick where it is now - tick more to put it in several topics, untick to take it out; **− Take out
   of …** removes it from just this topic; ✎ Edit changes its title, description and notes; 🗑 Delete removes it from
@@ -500,6 +509,9 @@ can find it quickly.
   its category and type) - you'll see *→ 📁 folder* after each one. With **📖 Read each page** ticked the app reads each
   new page's own title and description (it contacts those websites; up to 20 at a time) to name, describe and sort it.
   **＋ Add… → 🔗 Links already in Resources…** puts existing links in a topic too; **📦 Repos…** links repos.
+- **GitHub repos go to 📦 Repos by themselves:** paste a repo's address (github.com/owner/repo) and it's added to
+  Repos instead of being saved as a website, and shows as a repo under the same topics. A file, wiki page or release
+  inside a repo stays a link. The same happens when you import bookmarks.
 - **Ctrl+K (⌘K on a Mac), from any tab:** type a few letters - a name, an address or a short form like *htb*,
   *thm*, *otw* - and press Enter to open that one site. It also finds folders and app tabs. Ctrl+Enter shows the
   link in Resources instead. With nothing typed it lists your favourites and recently opened links.
@@ -507,8 +519,14 @@ can find it quickly.
   site. Use **Copy** to grab its address (`…/#launchpad`) and set it as your browser's home page. Star a link with ☆
   in *All links*, or **⋯ → ★ Add to favourites** in the folder tree.
 - **📦 Repos under topics:** repos from the Repos tab show under the topics they belong to - in the mind-map panel
-  (after the links), in the tree and on the map. **📦 Link repos…** (a folder's ⋯, or the mind-map panel) lets you
-  tick more on or off; ✕ next to a repo in the tree takes it off that folder (the repo stays in the Repos tab).
+  (after the links), in the tree and on the map. To put repos in a folder or take them out:
+  - **＋ Add… → 📦 Repos…** on a folder (tree, map or mind map): tick repos already in Repos, untick to take them off,
+    or paste new GitHub repo addresses in **＋ New repos from GitHub** - they're added to Repos and show in that
+    folder once GitHub has been checked.
+  - A repo's **⋯** menu: **📁 Folders…** (every folder it shows under), **− Take off** this folder, or
+    **🗑 Remove from Repos…** (gone from Repos and every folder; asks first).
+  - In 📦 Repos itself: **🧠** on a repo card picks its Resources folders, **☑ Select → 🧠 Resources folders…** does it
+    for many repos at once, and **＋ Add → 🧠 Also show under Resources folder** files new repos as you add them.
 - **Find any link and jump to it:** type in **Find any resource…** at the top (works from every view). Each result
   has a **📍** button: *In its folder* (opens the tree at it), *On the map*, *In the mind map* or *In its category* -
   the link is scrolled to and highlighted for a few seconds. In the tree, a link's **⋯** menu has the same choices.
@@ -527,17 +545,30 @@ can find it quickly.
   (🏠 All › Cyber › …) to go back up.
 - **Change many at once:** **☑ Select**, tick links (or *Tick all shown*), then *Add to category*, *Remove from category*,
   *★ Favourite*, *☆ Unfavourite* or *🗑 Delete*.
-- **Or paste links:** **＋** → one per line (an address, `Title | address`, or Markdown `[Title](address)`).
+- **Or paste links:** **＋ → 🔗 Links or GitHub repo links…** → one per line (an address, `Title | address`, or
+  Markdown `[Title](address)`). For GitHub owners, topics, someone's stars or gists use **＋ → 📦 From GitHub…**.
+- **📦 Repos view:** under the 📦 Repos tab a second, quieter row picks how to show them (📁 Repo folders, ▦ All repos,
+  by topic / owner / language, 🚀 Releases); then Topics, Language, Sort and **⏷ More filters** (type, stars, starred,
+  hide archived, hide forks).
 - **Categories:** offensive, red teaming, defensive, blue team & SOC, purple, threat intel, malware analysis, DFIR, malware
   development, scripting, coding, AppSec, cloud, networking, Linux, OT/ICS, OSINT, privacy, hardware, homelab, certs &
-  careers, GRC and news. A link can be in up to three. **⚙ Categories** renames, recolours, reorders, deletes (links stay)
+  careers, GRC and news. A link can be in up to three. **⚙ → 🗂 Categories** renames, recolours, reorders, deletes (links stay)
   or adds your own.
 - **Types:** courses, training platforms, labs, CTFs, cheat sheets, docs, tools, repos, blogs, videos, people. **Type →
   🎓 Training** shows every course, platform, lab, CTF and cheat sheet at once - pick a category too (e.g. DFIR) for
   "DFIR training".
-- **On each link:** ★ favourite (they sit in the **Quick** bar at the top with your recently opened links), a status
+- **On each link:** ★ favourite (they show in ★ Launchpad, the ★ Favourites filter and Ctrl+K), a status
   (📌 to do, ▶ in progress, ✅ done), ✎ to change the title, type, notes and categories, 🗑 to delete. What you change
   yourself stays: **↻ Sort again** only re-sorts the links you haven't touched.
+- **Change anything, anywhere:** every link and repo - in ☰ All links, the tree, the map and the mind map - has
+  buttons or a **⋯** menu to **edit** it, put it in **📁 folders** (several if you like), **⇢ move** it to another
+  folder, **take it out**, or **delete** it (repos: remove from Repos). For a repo, ✎ edits *what it's for* and your
+  notes; its name comes from GitHub. ☑ Select → **📁 Folders…** files many links at once.
+- **↻ Sort again** sorts categories again and files every link and repo **you didn't place yourself** into the
+  topic folders that fit it - the tree, the map and the mind map follow. It shows what will move first; press
+  *Sort now*, or **↶ Undo last sort** to put the folders back. Anything you put in a folder, moved or took out
+  yourself is **📌 kept** and never moved; untick *📌 Keep it where I put it* (in 📁 Folders… or ✎) to let Sort
+  again file it. Links and repos that were already in folders on 28 Nov 2026 count as placed by you.
 
 ---
 

@@ -410,6 +410,12 @@ This is a self-hosted personal project; open an issue or contact the maintainer 
   text and length-capped. The daily AI request limit applies.
 
 
+## 1.5.0: Resources repo links, Sort again, MCP collection
+- **Pasted GitHub repo links** only queue a `repo_sources` row (owner/repo validated by `github.parse_input`, capped at `github.MAX_SOURCES`); the existing Repos background sync makes the GitHub request. No new outbound hosts.
+- **New write endpoints** (`PATCH /resources/repo-meta/{repo_id}`, `POST /resources/reclassify`, `POST /resources/reclassify/undo`) need the write scope + CSRF and are rate-limited; the sort and its undo are audit-logged. Notes and summaries are stored as plain text and rendered with `textContent`.
+- **`feed_url` pack rules** match a feed by exact stored address and are only created for feeds you already follow; nothing is fetched to install them.
+- SQL built for chunks of IDs uses bound `?` placeholders only (`# nosec B608` where bandit can't see that).
+
 ## 1.4.0: feed redirects, bulk video actions
 - **Feeds that send the feed inside a redirect:** when following a redirect gives no feed, the fetcher reads the
   redirect answer of the *same* URL with the *same* SSRF-guarded client instead of following it, and accepts it only if
