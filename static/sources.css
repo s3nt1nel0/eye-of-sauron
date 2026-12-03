@@ -513,9 +513,6 @@ body.has-pod-dock .app { height: calc(100vh - var(--pod-dock-h, 62px)); height: 
 .app.mode-resources { grid-template-columns: 1fr; grid-template-areas: "top" "studio"; }
 .app.mode-resources .sidebar, .app.mode-resources .list-pane, .app.mode-resources .reader { display: none !important; }
 .app.mode-resources .pane-resizer { display: none; }
-.res-quick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 2px 16px 6px; }
-.res-quick-item { font-size: .85em; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel, var(--bg)); color: inherit; cursor: pointer; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.res-quick-item:hover { border-color: var(--accent, #3b82f6); }
 .res-cat { cursor: pointer; align-items: flex-start; }
 .res-empty-cats { grid-column: 1 / -1; }
 .res-list { list-style: none; margin: 0; padding: 0 16px 16px; display: grid; gap: 6px; }
@@ -627,6 +624,9 @@ body.has-pod-dock .app { height: calc(100vh - var(--pod-dock-h, 62px)); height: 
 .res-dialog .repo-tick, .res-dialog label { white-space: normal; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 .res-dialog .repo-tick { align-items: flex-start; }
 .res-dialog .repo-tick > input { flex: none; margin-top: 3px; }
+/* Repos ＋ Add: the folder pickers wrap under their label and never run past the dialog (long, indented folder names) */
+.source-wizard .repo-tick { flex-wrap: wrap; white-space: normal; max-width: 100%; }
+.source-wizard .repo-tick select { min-width: 0; max-width: 100%; }
 @media (max-width: 900px), (max-height: 600px) {
   #resourcesView .studio-header { position: static; backdrop-filter: none; }
 }
@@ -639,10 +639,6 @@ body.has-pod-dock .app { height: calc(100vh - var(--pod-dock-h, 62px)); height: 
   #resourcesView .res-tree-tools select, #resourcesView .res-tree-tools input[type=search] { max-width: 100%; min-width: 0; flex: 1 1 160px; }
   #resourcesView .mm-legend { flex-basis: 100%; }
   #resourcesView .mm-canvas { height: 62dvh; }
-  /* the Quick bar becomes one row you swipe sideways, so the folders aren't pushed off the screen */
-  #resourcesView .res-quick { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; padding-bottom: 4px; }
-  #resourcesView .res-quick > * { flex: none; }
-  #resourcesView .res-quick-item { max-width: 70vw; }
 }
 @media (pointer: coarse), (max-width: 1024px) {
   #resourcesView .btn, #resourcesView select, #resourcesView input[type=search], #resourcesView input[type=text],
@@ -768,16 +764,53 @@ body.has-pod-dock .app { height: calc(100vh - var(--pod-dock-h, 62px)); height: 
 
 /* 📦 Repos shown inside Resources */
 #resourcesView #reposView.res-embedded { grid-area: auto; overflow: visible; padding: 0; background: transparent; }
-.res-repos-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2px 0 6px; }
 .res-badge-new { margin-left: 6px; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font-size: .75em; line-height: 18px; text-align: center; }
-.res-repo-hits { border: 1px solid var(--border); border-radius: var(--radius); margin: 4px 16px 10px; padding: 8px 12px; background: var(--panel); }
-.res-repo-hit-list { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 4px; }
-.res-repo-hit-list li { overflow-wrap: anywhere; }
-@media (max-width: 700px) { .res-repo-hits { margin: 4px 8px 10px; } }
 /* Repos cards: tap targets on touch screens and small windows - the owner, your topics, GitHub's #tags, the folder
    chips and the filter ticks are at least 40 px tall (the all-screens rule); scoped to #reposView (also when shown inside
    Resources) so Resources' own uses of these classes keep their own rules */
 @media (pointer: coarse), (max-width: 860px) {
   #reposView :is(.repo-owner-btn, .repo-topic, .repo-tag, .repo-fchip, .repo-tick) { min-height: 40px; display: inline-flex; align-items: center; }
   #reposView :is(.repo-topic, .repo-tag, .repo-fchip) { min-width: 40px; padding-left: 12px; padding-right: 12px; justify-content: center; }
+}
+/* 🗺 map leaves: the ⋯ menu opens in place under the name; ↻ Sort again preview; 📌 keep ticks */
+.res-leaf:has(.mm-item-menu) { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.res-leaf:has(.mm-item-menu) .res-leaf-link { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.res-leaf .mm-item-menu > summary { padding: 0 4px; min-height: 0; height: auto; line-height: 1.2; opacity: .5; }
+.res-leaf:has(.mm-item-menu[open]) { white-space: normal; overflow: visible; }
+.res-leaf .mm-item-menu[open] { flex-basis: 100%; }
+.res-leaf .mm-item-menu .repo-folder-menu-list { position: static; margin-top: 6px; min-width: 0; box-shadow: none; }
+.res-leaf .mm-item-menu .repo-folder-menu-list .btn { white-space: normal; text-align: left; justify-content: flex-start; height: auto; }
+.res-sort-list { max-height: 40vh; overflow: auto; padding-left: 18px; overflow-wrap: anywhere; }
+.res-keep-tick { white-space: normal; flex-wrap: wrap; max-width: 100%; }
+.res-edit-more { justify-content: flex-start; }
+
+/* 🔗 Resources toolbar (2026-11-30): title, one ＋ menu, one search, one ⚙ menu; the views; then filters only where they
+   apply (☰ All links: link filters; 📦 Repos: its views + filters, drawn here by the Repos code) */
+#resourcesView .res-head > input[type=search] { flex: 1 1 260px; max-width: none; min-width: 0; }
+#resourcesView .res-head > .res-top-menu { display: inline-block; }          /* ＋ and ⚙ never fold behind ☰ Filters */
+#resourcesView .res-top-menu > summary { box-sizing: border-box; height: 34px; min-width: 34px; padding: 0 10px; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center; font-size: .95rem; line-height: 1; white-space: nowrap; }
+#resourcesView .res-plus > summary { padding: 0; font-size: 1.2rem; }
+#resourcesView .res-gear .repo-folder-menu-list { left: auto; right: 0; }
+#resourcesView .res-top-menu .repo-folder-menu-list { min-width: 250px; z-index: 30; }
+#resourcesView .res-head.res-nofilters > .filters-toggle { display: none !important; }   /* nothing to fold in this view */
+#resourcesView .repo-filters[hidden], #resourcesView #resCount[hidden] { display: none; }
+/* 📦 Repos' own views: a quieter row under the 📦 Repos tab, so it reads as part of it (not a second tab bar) */
+#resourcesView .res-subviews { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 0; padding: 4px 0 4px 10px; border-left: 3px solid var(--accent); }
+#resourcesView .res-subviews > .btn { background: transparent; border-color: transparent; }
+#resourcesView .res-subviews > .btn.primary { background: var(--selected, transparent); color: var(--accent); border-color: var(--accent); }
+#resourcesView .res-more-filters { display: inline-block; }
+#resourcesView .res-more-list { min-width: 230px; gap: 8px; z-index: 30; }
+#resourcesView .res-more-list select { width: 100%; }
+#resourcesView .repo-filters .topic-picker > summary { box-sizing: border-box; height: 34px; padding: 0 12px; border-radius: 8px; display: inline-flex; align-items: center; }
+@media (max-width: 700px), (max-height: 500px) {
+  /* phones: the views are one row you swipe sideways (not three rows of buttons) */
+  #resourcesView .res-views, #resourcesView .res-subviews { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+  #resourcesView .res-views > .btn, #resourcesView .res-subviews > .btn { flex: none; }
+  #resourcesView .res-head > input[type=search] { flex: 1 1 100px; }
+  /* More filters opens in place under the row (a floating panel would run off a phone's edge) */
+  #resourcesView .res-more-filters[open] { flex-basis: 100%; }
+  #resourcesView .res-more-filters .res-more-list { position: static; margin-top: 6px; min-width: 0; max-width: none; box-shadow: none; }
+  /* the filter rows fold behind ☰ Filters like every tab's (buttons such as ☑ Select stay) */
+  #resourcesView .res-head:not(.filters-open) ~ .repo-filters > details { display: none; }
 }

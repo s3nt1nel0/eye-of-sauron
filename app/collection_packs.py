@@ -20,6 +20,7 @@ class RuleSpec(TypedDict, total=False):
     match_in: str            # "title" | "title_opening" (title + opening lines of the article) | "title_content" (default)
     title_keywords: bool     # `keywords` must be in the title; `require`/`exclude` follow match_in
     folder: str              # restrict to the folder with this name (created when missing)
+    feed_url: str            # restrict to the feed with this address; the rule is only created when you follow it
     cve_severity: str        # CRITICAL | HIGH | MEDIUM | LOW
     cve_owasp: str           # "2025:A01"
     cve_category: str        # CVE-tracking category slug ("rce", ...) or "kev" / "kev-ransomware"
@@ -385,6 +386,19 @@ OWASP: list[CollectionSpec] = [
         {"keywords": [], "cve_owasp": "2025:A10"}]},
 ]
 
+# MCP (Model Context Protocol, how AI agents reach tools): CVEs in the "mcp" CVE category, articles with MCP in the
+# headline that are about a weakness or an attack, and everything from The Vulnerable MCP Project.
+MCP_TERMS = ["MCP", "MCPs", "model context protocol"]
+MCP_VULN_WORDS = [
+    "vulnerability", "vulnerabilities", "vulnerable", "flaw", "flaws", "security flaw", "security flaws", "CVE", "exploit",
+    "exploits", "exploited", "exploitation", "RCE", "remote code execution", "injection", "prompt injection",
+    "command injection", "tool poisoning", "poisoning", "bypass", "SSRF", "path traversal", "exfiltration", "exfiltrate",
+    "leak", "leaks", "attack", "attacks", "attacker", "attackers", "hijack", "hijacks", "hijacking", "rug pull",
+    "malicious", "backdoor", "compromise", "compromised", "trojanized", "zero-day", "zero-click", "unauthenticated",
+    "sandbox escape", "privilege escalation", "race condition", "missing authorization", "denial of service"]
+VULNERABLE_MCP_URL = "https://vulnerablemcp.info/"
+
+
 def _cats(*slugs: str) -> list[RuleSpec]:
     return [{"keywords": [], "cve_category": s} for s in slugs]
 
@@ -409,6 +423,10 @@ CVES: list[CollectionSpec] = [
     {"name": "CVEs: Virtualization & cloud", "color": "#0891b2", "rules": _cats("virtualization")},
     {"name": "CVEs: Email & collaboration servers", "color": "#0d9488", "rules": _cats("email-collab")},
     {"name": "CVEs: AI / ML & LLM", "color": "#db2777", "rules": _cats("ai-ml")},
+    {"name": "CVEs: MCP", "color": "#be185d", "rules": [
+        *_cats("mcp"),
+        {"keywords": MCP_TERMS, "title_keywords": True, "require": MCP_VULN_WORDS, "match_in": "title_opening"},
+        {"keywords": [], "feed_url": VULNERABLE_MCP_URL}]},
 ]
 
 CRYPTO_PACK: list[CollectionSpec] = [
@@ -465,7 +483,9 @@ def rule_name(collection: str, index: int) -> str:
 # Rules installed from an older version of a pack, as they were installed. When an installed rule still looks exactly
 # like this (you never edited it), it is brought up to the current spec once (app.api.automation.upgrade_pack_rules);
 # edited rules are left alone. PACK_RULES_REV says which upgrade the database has had.
-PACK_RULES_REV = "2"
+PACK_RULES_REV = "3"
+# collections a pack gained: added once to a database that has the rest of that pack (pack slug, collection name)
+ADDED_COLLECTIONS: list[tuple[str, str]] = [("cve", "CVEs: MCP")]  # rev 3, 2026-11-30
 _OLD_APT = ["apt", "nation-state", "state-sponsored", "lazarus", "kimsuky", "volt typhoon", "salt typhoon", "fancy bear",
             "cozy bear", "apt28", "apt29", "sandworm", "turla", "charming kitten", "mustang panda", "espionage",
             "threat actor"]

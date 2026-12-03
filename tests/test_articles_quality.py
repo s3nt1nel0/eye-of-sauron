@@ -111,3 +111,54 @@ def test_feed_sent_inside_a_redirect_to_the_home_page_is_read(authed):
         feed2 = authed.post("/api/v1/feeds", json={"url": "https://other.example/feed/"}).json()
         res2 = authed.post(f"/api/v1/feeds/{feed2['id']}/refresh").json()
     assert res2["ok"] is False and "parse" in res2["error"]
+
+
+# ------------------------------------------------------------------ MCP (2026-11-30)
+def test_mcp_cve_category_matches_mcp_servers_not_microchip_parts():
+    from app import cve_classify
+
+    with get_db() as db:
+        cve_classify.seed_builtin(db)
+        for cid, desc in (("CVE-2026-0001", "DBHub is a database MCP server for Postgres. Read-only validation can be bypassed."),
+                          ("CVE-2026-0002", "The Microchip MCP2200 USB bridge firmware allows a buffer overflow."),
+                          ("CVE-2026-0003", "The official TypeScript SDK for Model Context Protocol servers leaks data.")):
+            db.execute("INSERT INTO cves (id, description, fetched_at) VALUES (?, ?, ?)", (cid, desc, now()))
+        cve_classify.classify(db, ["CVE-2026-0001", "CVE-2026-0002", "CVE-2026-0003"])
+        mcp = {r[0] for r in db.execute("SELECT m.cve_id FROM cve_category_map m JOIN cve_categories k ON k.id = m.category_id "
+                                        "WHERE k.slug = 'mcp'")}
+    assert mcp == {"CVE-2026-0001", "CVE-2026-0003"}
+
+
+def test_upgrade_adds_cves_mcp_beside_an_installed_cve_pack_with_the_source_rule_only_when_followed(authed):
+    with get_db() as db:
+        db.execute("INSERT INTO tags (name, color) VALUES ('CVEs: Critical', '#000')")
+        db.execute("DELETE FROM sync_state WHERE key = 'pack_rules_rev'")
+        fid = db.execute("INSERT INTO feeds (title, url, kind, created_at) VALUES ('Vulnerable MCP', ?, 'html', ?)",
+                         (collection_packs.VULNERABLE_MCP_URL, now())).lastrowid
+        db.execute("INSERT INTO articles (feed_id, guid, title, text_content, fetched_at, sort_ts) VALUES (?, 'm1', ?, ?, ?, ?)",
+                   (fid, "Tool Poisoning Attacks", "Hidden instructions in tool descriptions.", now(), now()))
+        fid2 = db.execute("INSERT INTO feeds (title, url, created_at) VALUES ('News', 'https://news.example/rss', ?)", (now(),)).lastrowid
+        for g, t in (("n1", "Official MCP Python SDK flaw lets malicious servers steal OAuth tokens"),
+                     ("n2", "Anthropic expands MCP support in its desktop app")):
+            db.execute("INSERT INTO articles (feed_id, guid, title, text_content, fetched_at, sort_ts) VALUES (?, ?, ?, '', ?, ?)",
+                       (fid2, g, t, now(), now()))
+    with mock.patch("app.cve_classify.reclassify_all") as reclassify:
+        res = automation.upgrade_pack_rules()
+    assert reclassify.called                                         # the new "mcp" category had no CVEs yet
+    with get_db() as db:
+        names = {r[0]: r[1] for r in db.execute("SELECT name, feed_id FROM rules WHERE name LIKE 'Auto: CVEs: MCP%'")}
+        filed = {r[0] for r in db.execute("SELECT a.title FROM article_tags t JOIN tags g ON g.id = t.tag_id "
+                                          "JOIN articles a ON a.id = t.article_id WHERE g.name = 'CVEs: MCP'")}
+    assert res["upgraded"] == 3 and names["Auto: CVEs: MCP #3"] == fid
+    assert filed == {"Tool Poisoning Attacks", "Official MCP Python SDK flaw lets malicious servers steal OAuth tokens"}
+    pack = next(p for p in authed.get("/api/v1/rules/packs").json()["packs"] if p["slug"] == "cve")
+    assert pack["installed"] == 2
+
+
+def test_source_rule_is_skipped_and_not_missing_when_the_source_is_not_followed(authed):
+    assert authed.post("/api/v1/rules/packs", json={"slugs": ["cve"]}).status_code == 200
+    with get_db() as db:
+        assert not db.execute("SELECT 1 FROM rules WHERE name = 'Auto: CVEs: MCP #3'").fetchone()
+        assert db.execute("SELECT 1 FROM rules WHERE name = 'Auto: CVEs: MCP #2'").fetchone()
+    pack = next(p for p in authed.get("/api/v1/rules/packs").json()["packs"] if p["slug"] == "cve")
+    assert pack["rules_missing"] == 0

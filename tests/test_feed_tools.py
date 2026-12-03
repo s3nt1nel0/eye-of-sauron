@@ -128,7 +128,7 @@ def test_pack_rules_are_well_formed():
             for spec in coll["rules"]:
                 kws = spec.get("keywords", []) + spec.get("require", []) + spec.get("exclude", [])
                 assert len(spec.get("keywords", [])) <= 100 and all(0 < len(k) <= 100 for k in kws)
-                assert (spec.get("keywords") or spec.get("folder") or spec.get("cve_severity") or spec.get("cve_owasp")
+                assert (spec.get("keywords") or spec.get("folder") or spec.get("feed_url") or spec.get("cve_severity") or spec.get("cve_owasp")
                         or spec.get("cve_category"))
 
 

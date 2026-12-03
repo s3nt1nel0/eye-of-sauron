@@ -1211,29 +1211,30 @@
         [["added", "📅 Sort: Date added — newest"], ["added_oldest", "📅 Sort: Date added — oldest"],
           ["newest", "📅 Sort: Published — newest"], ["oldest", "📅 Sort: Published — oldest"],
           ["views", "Sort: Most viewed"], ["longest", "Sort: Longest"], ["shortest", "Sort: Shortest"]]
-          .map(([v, l]) => h("option", { value: v, text: l, selected: f.sort === v })),
-        // a date filter, not a sort: picking it opens the from / to picker and the sort stays as it was
+          .map(([v, l]) => h("option", { value: v, text: l, selected: !f.recent && !f.dates && f.sort === v })),
+        // one choice at a time, like any drop-down: the box shows what was picked. The two date choices show only
+        // videos published then (newest added first); picking a sort again goes back to every date.
         h("hr"),
-        h("option", { value: "last-24h", text: f.recent ? "🕘 Last 24 hours ✓" : "🕘 Last 24 hours" }),
-        h("option", { value: "custom-range", text: f.dates ? `📅 Custom range: ${FW.dateRange.label(f.dates)}…` : "📅 Custom range…" }),
-        f.dates || f.recent ? h("option", { value: "clear-range", text: f.recent ? "✕ Show any date" : "✕ Clear custom range" }) : null);
+        h("option", { value: "last-24h", text: "🕘 Last 24 hours", selected: Boolean(f.recent) }),
+        h("option", { value: "custom-range", text: f.dates ? `📅 ${FW.dateRange.label(f.dates)}` : "📅 Custom range…", selected: Boolean(f.dates) }),
+        // re-picking the chosen option fires no change event, so a set range gets its own "change dates" choice
+        f.dates ? h("option", { value: "edit-range", text: "📅 Change dates…" }) : null);
+      const shownSort = () => (f.recent ? "last-24h" : f.dates ? "custom-range" : f.sort);
       sortSel.addEventListener("change", async () => {
         const pick = sortSel.value;
         if (pick === "last-24h") {
-          sortSel.value = f.sort;
-          f.recent = "24h"; f.dates = null;
-        } else if (pick === "custom-range" || pick === "clear-range") {
-          sortSel.value = f.sort;
-          const r = pick === "clear-range" ? null : await FW.dateRange.pick(f.dates);
-          if (r === undefined) return;  // cancelled
-          f.dates = r; f.recent = null;
+          f.recent = "24h"; f.dates = null; f.sort = "added";
+        } else if (pick === "custom-range" || pick === "edit-range") {
+          const r = await FW.dateRange.pick(f.dates);
+          if (r === undefined) { sortSel.value = shownSort(); return; }  // cancelled: the box goes back
+          f.dates = r; f.recent = null; f.sort = "added";
         } else {
-          f.sort = pick;
+          f.sort = pick; f.recent = null; f.dates = null;
         }
         if (f.view === "groups") f.view = "all";
         this.openGroup = null; this.save(); this.renderShell(); this.reload();
       });
-      if (f.dates || f.recent) { sortSel.classList.add("on"); sortSel.title = `Sort - showing only videos published ${this.dateLabel()}`; }
+      if (f.dates || f.recent) sortSel.title = `Showing only videos published ${this.dateLabel()}, newest added first`;
       const layoutSel = h("select", { "aria-label": "View", title: "How videos are laid out" },
         [["grid", "▦ View: Grid"], ["list", "☰ View: List"]].map(([v, l]) => h("option", { value: v, text: l, selected: f.layout === v })));
       layoutSel.addEventListener("change", () => { f.layout = layoutSel.value; if (f.view === "groups") f.view = "all"; this.openGroup = null; this.save(); this.renderShell(); this.reload(); });

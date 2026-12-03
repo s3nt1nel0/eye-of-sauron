@@ -287,7 +287,8 @@
   /** Settings → Arrange tabs…: ↑ / ↓ for each tab (works on phones and tablets too), Reset = built-in order. */
   function openArrangeTabs() {
     const labels = Object.fromEntries([...(tabBar() ? tabBar().children : [])].filter((b) => b.dataset.tab).map((b) => [b.dataset.tab, b.textContent.trim()]));
-    let order = tabKeys();
+    const hiddenTabs = [...(tabBar() ? tabBar().children : [])].filter((b) => b.dataset.tab && b.hidden).map((b) => b.dataset.tab);
+    let order = tabKeys().filter((k) => !hiddenTabs.includes(k));   // a hidden tab (📦 Repos lives in Resources) isn't listed
     const list = h("ol", { class: "tab-arrange" });
     const draw = () => fill(list, order.map((k, i) => h("li", null,
       h("span", { text: labels[k] || k }),
@@ -303,7 +304,7 @@
         h("div", { class: "form-actions" },
           h("button", { type: "button", class: "btn", text: "Reset", title: "Back to the built-in order", onclick: async () => { await saveTabOrder([]); dlg.close(); toast("Tabs back in the built-in order"); } }),
           h("button", { type: "button", class: "btn", text: "Cancel", onclick: () => dlg.close() }),
-          h("button", { type: "button", class: "btn primary", text: "Save", onclick: async () => { await saveTabOrder(order); dlg.close(); toast("Tab order saved"); } }))));
+          h("button", { type: "button", class: "btn primary", text: "Save", onclick: async () => { await saveTabOrder([...order, ...hiddenTabs]); dlg.close(); toast("Tab order saved"); } }))));
     dlg.addEventListener("close", () => dlg.remove());
     document.body.append(dlg);
     dlg.showModal();

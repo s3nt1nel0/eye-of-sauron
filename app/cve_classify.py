@@ -124,6 +124,12 @@ BUILTIN: list[tuple[str, str, str, list[int], list[str], list[str]]] = [
     ("wordpress", "WordPress & plugins",
      "High-volume plugin/theme CVEs - useful to filter in or out.", [],
      ["WordPress", "plugin for WordPress", "WordPress plugin", "WordPress theme"], ["wordpress", "*:wordpress"]),
+    ("mcp", "MCP (Model Context Protocol)",
+     "MCP servers, clients, SDKs, gateways and proxies that connect AI agents to tools (2026-11-30).", [],
+     ["model context protocol", "MCP server", "MCP servers", "MCP client", "MCP clients", "MCP SDK", "MCP host",
+      "MCP tool", "MCP tools", "MCP Inspector", "mcp-remote", "mcp-server", "MCP gateway", "MCP proxy", "MCP-based",
+      "MCP endpoint", "MCP endpoints", "MCP integration"],
+     ["modelcontextprotocol"]),  # no "*:mcp*": Microchip's MCP2200 / MCP23017 chips are products too
 ]
 
 
@@ -243,6 +249,19 @@ def seed_builtin(db: sqlite3.Connection) -> int:
     return added
 
 
+def reclassify_all() -> int:
+    """Recompute every stored CVE's categories, in short transactions (also used by the pack upgrade)."""
+    with get_db() as db:
+        ids = [r[0] for r in db.execute("SELECT id FROM cves ORDER BY id")]
+        cats = load_categories(db)
+    total = 0
+    for start in range(0, len(ids), 2000):
+        with get_db() as db:  # short transactions: never starve the fetcher or UI
+            total += classify(db, ids[start:start + 2000], cats)
+    log.info("CVE categories rebuilt: %d memberships over %d CVEs", total, len(ids))
+    return total
+
+
 class Reclassifier:
     """Background re-classification of every stored CVE (after category edits). Coalesces requests."""
 
@@ -271,14 +290,7 @@ class Reclassifier:
                         self._running = False
                         return
                     self._pending = False
-                with get_db() as db:
-                    ids = [r[0] for r in db.execute("SELECT id FROM cves ORDER BY id")]
-                    cats = load_categories(db)
-                total = 0
-                for start in range(0, len(ids), 2000):
-                    with get_db() as db:  # short transactions: never starve the fetcher or UI
-                        total += classify(db, ids[start:start + 2000], cats)
-                log.info("CVE categories rebuilt: %d memberships over %d CVEs", total, len(ids))
+                reclassify_all()
         except Exception:
             log.exception("CVE re-classification failed")
             with self._lock:

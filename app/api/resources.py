@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import Field, StringConstraints
 
-from app import resources
+from app import github, resources
 from app.api.common import Color, StrictModel, conflict, not_found
 from app.config import get_settings
 from app.db import get_db, now, placeholders
@@ -22,7 +22,7 @@ Kind = Literal["course", "labs", "ctf", "platform", "cheatsheet", "tool", "docs"
 Status = Literal["todo", "doing", "done"]
 SORTS = {"title": "r.title COLLATE NOCASE ASC", "added": "r.added_at DESC, r.id DESC", "opened": "r.last_opened IS NULL, r.last_opened DESC, r.id DESC",
          "popular": "r.open_count DESC, r.title COLLATE NOCASE", "host": "r.host, r.title COLLATE NOCASE"}
-COLUMNS = "r.id, r.url, r.title, r.host, r.kind, r.trail, r.notes, r.summary, r.status, r.favourite, r.manual, r.open_count, r.last_opened, r.added_at"
+COLUMNS = "r.id, r.url, r.title, r.host, r.kind, r.trail, r.notes, r.summary, r.status, r.favourite, r.manual, r.open_count, r.last_opened, r.added_at, r.folders_manual"
 MAX_CATEGORIES = 200
 
 
@@ -38,6 +38,7 @@ def _cats_of(db, ids: list[int]) -> dict[int, list[int]]:
 def _row(r, cats: dict[int, list[int]], folders: dict[int, list[int]] | None = None) -> dict:
     d = dict(r)
     d["favourite"], d["manual"] = bool(d["favourite"]), bool(d["manual"])
+    d["keep"] = bool(d.pop("folders_manual", 0))     # in the folders you chose: Sort again leaves them alone
     d["categories"] = cats.get(d["id"], [])
     d["folders"] = (folders or {}).get(d["id"], [])
     return d
@@ -79,8 +80,10 @@ def meta(_: Principal = Depends(require_read)) -> dict:
 def list_resources(q: Annotated[str, StringConstraints(max_length=200)] = "", category_id: int | None = Query(None, ge=0, le=2**31),
                    folder_id: int | None = Query(None, ge=0, le=2**31), include_sub: bool = False,
                    kind: Kind | None = None, training: bool = False, status: Status | None = None, favourite: bool = False,
-                   sort: Literal["title", "added", "opened", "popular", "host"] = "title",
+                   sort: Literal["title", "added", "opened", "popular", "host"] = "title", with_repos: bool = False,
                    limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0, le=100_000), _: Principal = Depends(require_read)) -> dict:
+    """Links (websites, courses, labs...). with_repos: also the repos in 📦 Repos - and repos still waiting for its GitHub
+    check - mixed in by the same sort, unless a filter repos can't match (category, status, training, a non-repo type) is on."""
     where, params = ["1 = 1"], []
     if q.strip():
         for word in q.strip().split()[:8]:   # every word must appear somewhere (title, address, notes, summary, folder trail)
@@ -116,12 +119,103 @@ def list_resources(q: Annotated[str, StringConstraints(max_length=200)] = "", ca
     if favourite:
         where.append("r.favourite = 1")
     clause = " AND ".join(where)
+    if with_repos and category_id is None and not training and not status and kind in (None, "repo"):
+        return _with_repos(clause, params, q, folder_id, include_sub, favourite, sort, limit, offset)
     with get_db() as db:
         total = db.execute(f"SELECT COUNT(*) FROM resources r WHERE {clause}", params).fetchone()[0]  # nosec B608 - fixed fragments
         rows = db.execute(f"SELECT {COLUMNS} FROM resources r WHERE {clause} ORDER BY {SORTS[sort]} LIMIT ? OFFSET ?", [*params, limit, offset]).fetchall()  # nosec B608
         cmap = _cats_of(db, [r["id"] for r in rows])
         fmap = _folders_of(db, [r["id"] for r in rows])
         return {"total": total, "items": [_row(r, cmap, fmap) for r in rows]}
+
+
+UNION_SORTS = {"title": "title COLLATE NOCASE ASC, t, id", "added": "added_at DESC, t, id DESC",
+               "opened": "last_opened IS NULL, last_opened DESC, t, id DESC", "popular": "open_count DESC, title COLLATE NOCASE, t, id",
+               "host": "host, title COLLATE NOCASE, t, id"}
+
+
+def _repo_filters(q: str, folder_id: int | None, include_sub: bool, name: str, text: str) -> tuple[list[str], list]:
+    """Search words and the 📁 folder filter for repos (matched by name, like the folder links themselves)."""
+    where, params = [], []
+    for word in q.strip().split()[:8]:
+        like = "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        where.append(f"({name} LIKE ? ESCAPE '\\' OR {text} LIKE ? ESCAPE '\\' OR {name} IN (SELECT full_name FROM resource_repo_meta "
+                     "WHERE summary LIKE ? ESCAPE '\\' OR notes LIKE ? ESCAPE '\\'))")
+        params += [like, like, like, like]
+    if folder_id is not None:
+        if folder_id == 0:
+            where.append(f"{name} NOT IN (SELECT full_name FROM resource_folder_repos)")
+        elif include_sub:
+            where.append(f"{name} IN (SELECT full_name FROM resource_folder_repos WHERE folder_id IN (WITH RECURSIVE sub(id) AS "
+                         "(SELECT ? UNION ALL SELECT f.id FROM resource_folders f JOIN sub ON f.parent_id = sub.id) SELECT id FROM sub))")
+            params.append(folder_id)
+        else:
+            where.append(f"{name} IN (SELECT full_name FROM resource_folder_repos WHERE folder_id = ?)")
+            params.append(folder_id)
+    return where, params
+
+
+def _with_repos(clause: str, params: list, q: str, folder_id: int | None, include_sub: bool, favourite: bool,
+                sort: str, limit: int, offset: int) -> dict:
+    """☰ All links with the repos: one list over links (t 0), repos (t 1) and repos queued for the Repos check (t 2)."""
+    with get_db() as db:
+        if not _has_repos(db):
+            total = db.execute(f"SELECT COUNT(*) FROM resources r WHERE {clause}", params).fetchone()[0]  # nosec B608 - fixed fragments
+            rows = db.execute(f"SELECT {COLUMNS} FROM resources r WHERE {clause} ORDER BY {SORTS[sort]} LIMIT ? OFFSET ?",  # nosec B608
+                              [*params, limit, offset]).fetchall()
+            ids = [r["id"] for r in rows]
+            cmap, fmap = _cats_of(db, ids), _folders_of(db, ids)
+            return {"total": total, "repos": 0, "waiting": 0, "items": [_row(r, cmap, fmap) for r in rows]}
+        resources.heal_repo_names(db)
+        pw, pp = _repo_filters(q, folder_id, include_sub, "p.full_name", "p.description")
+        sw, sp = _repo_filters(q, folder_id, include_sub, "s.value", "COALESCE(s.origin, '')")
+        if favourite:
+            pw.append("p.starred = 1")
+            sw.append("0")                                   # nothing still waiting has a ★ yet
+        sclause = " AND ".join(["s.kind = 'repo'", "NOT EXISTS (SELECT 1 FROM repos x WHERE x.full_name = s.value)", *sw])
+        pclause = " AND ".join(pw) or "1 = 1"
+        union = (f"SELECT 0 AS t, r.id AS id, r.title AS title, r.host AS host, r.added_at AS added_at, r.last_opened AS last_opened, "
+                 f"r.open_count AS open_count FROM resources r WHERE {clause} "
+                 "UNION ALL SELECT 1, p.id, CASE WHEN p.kind = 'repo' OR p.description = '' THEN p.full_name ELSE p.description END, "
+                 "CASE p.kind WHEN 'repo' THEN 'github.com' WHEN 'gist' THEN 'gist.github.com' ELSE '' END, p.added_at, NULL, 0 "
+                 f"FROM repos p WHERE {pclause} "
+                 f"UNION ALL SELECT 2, s.id, s.value, 'github.com', s.created_at, NULL, 0 FROM repo_sources s WHERE {sclause}")
+        args = [*params, *pp, *sp]
+        counts = dict(db.execute(f"SELECT t, COUNT(*) FROM ({union}) GROUP BY t", args).fetchall())  # nosec B608 - fixed fragments
+        page = db.execute(f"SELECT t, id FROM ({union}) ORDER BY {UNION_SORTS[sort]} LIMIT ? OFFSET ?",  # nosec B608 - fixed fragments
+                          [*args, limit, offset]).fetchall()
+        rids = [r[1] for r in page if r[0] == 0]
+        pids = [r[1] for r in page if r[0] == 1]
+        sids = [r[1] for r in page if r[0] == 2]
+        res = {r["id"]: r for r in db.execute(f"SELECT {COLUMNS} FROM resources r WHERE r.id IN ({placeholders(len(rids))})", rids)} if rids else {}  # nosec B608
+        cmap, fmap = _cats_of(db, rids), _folders_of(db, rids)
+        repos_by = {r["id"]: r for r in db.execute(  # nosec B608 - fixed fragments
+            f"SELECT id, full_name, kind, description, url, stars, language, starred, added_at FROM repos WHERE id IN ({placeholders(len(pids))})",
+            pids)} if pids else {}
+        waiting = {r["id"]: r for r in db.execute(  # nosec B608 - fixed fragments
+            f"SELECT id, value, created_at, last_error FROM repo_sources WHERE id IN ({placeholders(len(sids))})", sids)} if sids else {}
+        names = [r["full_name"] for r in repos_by.values()] + [r["value"] for r in waiting.values()]
+        meta = _repo_meta_of(db, names)
+        rfolders: dict[str, list[int]] = {}
+        for i in range(0, len(names), 500):
+            chunk = names[i:i + 500]
+            for fid, name in db.execute(  # nosec B608 - fixed fragments
+                    f"SELECT folder_id, full_name FROM resource_folder_repos WHERE full_name IN ({placeholders(len(chunk))})", chunk):
+                rfolders.setdefault(name.lower(), []).append(fid)
+        items = []
+        for t, i in page:
+            if t == 0 and i in res:
+                items.append(_row(res[i], cmap, fmap))
+            elif t == 1 and i in repos_by:
+                r = repos_by[i]
+                items.append({**_repo_view(r), **meta.get(r["full_name"].lower(), NO_META), "type": "repo", "full_name": r["full_name"], "starred": bool(r["starred"]),
+                              "added_at": r["added_at"], "folders": rfolders.get(r["full_name"].lower(), [])})
+            elif t == 2 and i in waiting:
+                r = waiting[i]
+                items.append({**meta.get(r["value"].lower(), NO_META), "type": "repo", "pending": True, "id": None, "source_id": r["id"], "title": r["value"], "full_name": r["value"],
+                              "kind": "repo", "url": f"https://github.com/{r['value']}", "description": "", "added_at": r["created_at"],
+                              "error": (r["last_error"] or "")[:200], "folders": rfolders.get(r["value"].lower(), [])})
+        return {"total": sum(counts.values()), "repos": counts.get(1, 0) + counts.get(2, 0), "waiting": counts.get(2, 0), "items": items}
 
 
 class BatchIn(StrictModel):
@@ -192,7 +286,10 @@ def add_batch(body: BatchIn, principal: Principal = Depends(require_write)) -> d
         out = resources.store(db, items, cats, body.category_id, target_folder=body.folder_id,
                               auto_file=body.auto_file and not body.folder_id, pages=pages)
     out["pages_read"] = sum(1 for v in (pages or {}).values() if v)
-    audit("resources_added", principal, added=out["added"], skipped=out["skipped"], pages_read=out["pages_read"])
+    audit("resources_added", principal, added=out["added"], skipped=out["skipped"], pages_read=out["pages_read"],
+          repos=out["repos"], repos_queued=out["repos_queued"])
+    if out["repos_queued"]:
+        github.repo_sync.maybe_start()                   # 📦 the Repos sync fills the queued repos in
     return out
 
 
@@ -218,7 +315,10 @@ def import_bookmarks(body: ImportIn, principal: Principal = Depends(require_writ
         _check_category(db, body.category_id)
         cats = resources.seed_categories(db)
         out = resources.store(db, items, cats, body.category_id, folders=body.make_folders)
-    audit("resources_imported", principal, found=len(items), added=out["added"], skipped=out["skipped"], left_out=left_out)
+    audit("resources_imported", principal, found=len(items), added=out["added"], skipped=out["skipped"], left_out=left_out,
+          repos=out["repos"], repos_queued=out["repos_queued"])
+    if out["repos_queued"]:
+        github.repo_sync.maybe_start()
     out["found"] = len(items) + left_out
     out["left_out"] = left_out
     out.pop("results", None)
@@ -233,6 +333,7 @@ class ResourcePatch(StrictModel):
     kind: Kind | None = None
     favourite: bool | None = None
     category_ids: Annotated[list[Annotated[int, Field(ge=1, le=2**31)]], Field(max_length=50)] | None = None
+    keep: bool | None = None          # keep it in the folders you chose (Sort again won't move it)
 
 
 @router.patch("/{resource_id}", dependencies=[Depends(rate_limit("resources_write", 240))])
@@ -252,6 +353,9 @@ def update_resource(resource_id: int, body: ResourcePatch, _: Principal = Depend
         if body.favourite is not None:
             sets.append("favourite = ?")
             params.append(int(body.favourite))
+        if body.keep is not None:
+            sets.append("folders_manual = ?")
+            params.append(int(body.keep))
         if body.category_ids is not None:
             known = {r[0] for r in db.execute("SELECT id FROM resource_categories")}
             if any(c not in known for c in body.category_ids):
@@ -314,11 +418,29 @@ def bulk(body: BulkIn, principal: Principal = Depends(require_write)) -> dict:
     return {"ok": True, "changed": n}
 
 
-@router.post("/reclassify", dependencies=[Depends(rate_limit("resources_write", 6))])
-def reclassify(_: Principal = Depends(require_write)) -> dict:
-    """Sort again everything whose categories you haven't set yourself."""
+@router.post("/reclassify", dependencies=[Depends(rate_limit("resources_write", 12))])
+def reclassify(preview: bool = False, principal: Principal = Depends(require_write)) -> dict:
+    """↻ Sort again: categories of links whose categories you haven't set, and the folders of every link and repo you
+    didn't put in a folder yourself (they go to the topics that fit best; that's the mind map too). ``preview``: only
+    say what would move (counts + examples), change nothing. The folders before are kept for /reclassify/undo."""
     with get_db() as db:
-        return {"sorted": resources.reclassify(db)}
+        if preview:
+            plan = resources.plan_sort(db)
+            return {"links": len(plan["links"]), "repos": len(plan["repos"]), "kept_links": plan["kept_links"],
+                    "kept_repos": plan["kept_repos"], "examples": plan["examples"], "last_sort": resources.last_sort(db)}
+        n = resources.reclassify(db)
+        moved = resources.apply_sort(db, resources.plan_sort(db))
+    audit("resources_sorted", principal, categories=n, **moved)
+    return {"sorted": n, **moved}
+
+
+@router.post("/reclassify/undo", dependencies=[Depends(rate_limit("resources_write", 12))])
+def undo_reclassify(principal: Principal = Depends(require_write)) -> dict:
+    """Put the folders the last Sort again changed back as they were."""
+    with get_db() as db:
+        out = resources.undo_sort(db)
+    audit("resources_sort_undone", principal, **out)
+    return {"ok": True, **out}
 
 
 # ============================================================================ 🌳 folders (your tree)
@@ -380,13 +502,15 @@ def tree(_: Principal = Depends(require_read)) -> dict:
     """Everything for the tree and map views in one go: folders, links (short) and which folders each link is in."""
     folders = list_folders(_)
     with get_db() as db:
-        rows = db.execute("SELECT id, title, url, host, kind, favourite, status, summary FROM resources ORDER BY title COLLATE NOCASE").fetchall()
+        rows = db.execute("SELECT id, title, url, host, kind, favourite, status, summary, folders_manual FROM resources "
+                          "ORDER BY title COLLATE NOCASE").fetchall()
         places = {}
         for r in db.execute("SELECT resource_id, folder_id, position FROM resource_folder_items ORDER BY folder_id, position"):
             places.setdefault(r[0], []).append(r[1])
         cmap = _cats_of(db, [r["id"] for r in rows])
     items = [{"id": r["id"], "title": r["title"], "url": r["url"], "host": r["host"], "kind": r["kind"], "favourite": bool(r["favourite"]),
-              "status": r["status"], "summary": r["summary"], "folders": places.get(r["id"], []), "categories": cmap.get(r["id"], [])} for r in rows]
+              "status": r["status"], "summary": r["summary"], "folders": places.get(r["id"], []), "categories": cmap.get(r["id"], []),
+              "keep": bool(r["folders_manual"])} for r in rows]
     return {**folders, "items": items}
 
 
@@ -466,6 +590,7 @@ def folder_items(folder_id: int, body: FolderItems, _: Principal = Depends(requi
             if body.action == "move" and body.from_folder_id and body.from_folder_id != folder_id:
                 db.execute(f"DELETE FROM resource_folder_items WHERE folder_id = ? AND resource_id IN ({placeholders(len(real))})",  # nosec B608
                            [body.from_folder_id, *real])
+        resources.keep_links(db, real)              # you placed them: Sort again leaves their folders alone
     return {"ok": True, "changed": n}
 
 
@@ -495,6 +620,7 @@ def folder_repos(_: Principal = Depends(require_read)) -> dict:
     with get_db() as db:
         if not _has_repos(db):
             return {"links": [], "repos": []}
+        resources.heal_repo_names(db)                    # repos added from here that GitHub knows under a new name
         links = [[r[0], r[1]] for r in db.execute(   # by name: survives the repo being removed and added back (new id)
             "SELECT l.folder_id, p.id FROM resource_folder_repos l JOIN repos p ON p.full_name = l.full_name COLLATE NOCASE "
             "ORDER BY l.folder_id, p.full_name COLLATE NOCASE")]
@@ -504,7 +630,8 @@ def folder_repos(_: Principal = Depends(require_read)) -> dict:
             chunk = ids[i:i + 500]
             rows += db.execute(f"SELECT id, full_name, kind, description, url, stars, language FROM repos WHERE id IN ({placeholders(len(chunk))})",  # nosec B608
                                chunk).fetchall()
-    return {"links": links, "repos": [_repo_view(r) for r in rows]}
+        meta = _repo_meta_of(db, [r["full_name"] for r in rows])
+    return {"links": links, "repos": [{**_repo_view(r), "full_name": r["full_name"], **meta.get(r["full_name"].lower(), NO_META)} for r in rows]}
 
 
 @router.get("/repo-search", dependencies=[Depends(rate_limit("resources_read", 240))])
@@ -533,6 +660,7 @@ def link_folder_repos(folder_id: int, body: FolderRepos, _: Principal = Depends(
         if not _has_repos(db):
             raise HTTPException(status_code=422, detail="There are no repos to link.")
         names = [r[0] for r in db.execute(f"SELECT full_name FROM repos WHERE id IN ({placeholders(len(ids))})", ids)]  # nosec B608
+        resources.keep_repos(db, names)             # you placed them: Sort again leaves their folders alone
         if body.action == "remove":
             n = sum(db.execute("DELETE FROM resource_folder_repos WHERE folder_id = ? AND full_name = ? COLLATE NOCASE",
                                (folder_id, name)).rowcount for name in names)
@@ -542,6 +670,44 @@ def link_folder_repos(folder_id: int, body: FolderRepos, _: Principal = Depends(
         n = sum(db.execute("INSERT OR IGNORE INTO resource_folder_repos (folder_id, full_name, added_at) VALUES (?, ?, ?)",
                            (folder_id, name, now())).rowcount for name in names)
     return {"ok": True, "changed": n}
+
+
+class RepoMetaIn(StrictModel):
+    summary: Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)] | None = None
+    notes: Annotated[str, StringConstraints(max_length=4000)] | None = None
+    keep: bool | None = None
+
+
+@router.patch("/repo-meta/{repo_id}", dependencies=[Depends(rate_limit("resources_write", 240))])
+def repo_meta(repo_id: int, body: RepoMetaIn, _: Principal = Depends(require_write)) -> dict:
+    """✎ A repo in Resources: what it's for and your notes (GitHub's description stays as it is), and whether Sort again
+    may move it. Kept by name, so it survives the repo being removed and added back."""
+    with get_db() as db:
+        if not _has_repos(db):
+            raise not_found("Repo")
+        row = db.execute("SELECT full_name FROM repos WHERE id = ?", (repo_id,)).fetchone()
+        if row is None:
+            raise not_found("Repo")
+        name = row[0]
+        db.execute("INSERT OR IGNORE INTO resource_repo_meta (full_name, updated_at) VALUES (?, ?)", (name, now()))
+        for col in ("summary", "notes", "keep"):
+            v = getattr(body, col)
+            if v is not None:
+                db.execute(f"UPDATE resource_repo_meta SET {col} = ?, updated_at = ? WHERE full_name = ?", (int(v) if col == "keep" else v, now(), name))  # nosec B608
+        m = db.execute("SELECT summary, notes, keep FROM resource_repo_meta WHERE full_name = ?", (name,)).fetchone()
+    return {"id": repo_id, "full_name": name, "summary": m["summary"], "notes": m["notes"], "keep": bool(m["keep"])}
+
+
+def _repo_meta_of(db, names: list[str]) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    for i in range(0, len(names), 500):
+        chunk = names[i:i + 500]
+        for r in db.execute(f"SELECT full_name, summary, notes, keep FROM resource_repo_meta WHERE full_name IN ({placeholders(len(chunk))})", chunk):  # nosec B608
+            out[r["full_name"].lower()] = {"summary": r["summary"], "notes": r["notes"], "keep": bool(r["keep"])}
+    return out
+
+
+NO_META = {"summary": "", "notes": "", "keep": False}
 
 
 # ============================================================================ 🧠 mind map: topics that go well together
