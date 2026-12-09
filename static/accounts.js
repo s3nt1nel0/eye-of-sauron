@@ -61,6 +61,18 @@
     label(p) { return (this.meta.labels || {})[p] || p; },
     accountsOf(platform) { return this.meta.accounts.filter((a) => a.platform === platform); },
 
+    /** Reddit switched off its public feeds: say once, plainly, why the subreddits stopped (✕ hides it here). */
+    redditNotice(m) {
+      const off = m && m.reddit_off;
+      const KEY = "fw-socials-reddit-off-seen";
+      if (!off || localStorage.getItem(KEY) === String(off.paused)) return null;
+      const box = h("p", { class: "acc-notice small lib-pad", role: "status" },
+        h("span", { text: `👽 ${off.notice} Your ${off.paused} Reddit account${off.paused === 1 ? " is" : "s are"} paused; remove any you don't need from Accounts ▾.` }),
+        h("button", { type: "button", class: "icon-btn", text: "✕", title: "Hide this notice", "aria-label": "Hide this notice",
+          onclick: () => { localStorage.setItem(KEY, String(off.paused)); box.remove(); } }));
+      return box;
+    },
+
     renderShell() {
       const el = $("#accountsView");
       const f = this.filters;
@@ -123,6 +135,7 @@
           h("span", { class: "lib-view", role: "group", "aria-label": "View" }, viewBtn("topics", "▤ By topic"), viewBtn("grid", "▦ All posts"),
             viewBtn("read", "☰ Read")),
           tagsBtn()),
+        this.redditNotice(m),
         failing.length ? h("p", { class: "error small lib-pad", text: failing.map((a) => `⚠ ${a.title}: ${a.last_error || "the feed is failing"}`).join(" · ") + " — open ⚙ Settings next to the account (Accounts ▾)." }) : null,
         h("div", { id: "accCount", class: "muted small lib-pad" }),
         h("div", { id: "accGrid", class: "lib-grid" }),
@@ -539,14 +552,15 @@
       if (p.thread && !p.body) content.replaceChildren();   // a link / photo post: the media says it all
       if (p.saved) this.zoomable(content);
       const open = () => this.openThread(p);
-      if (p.thread && actions) actions.prepend(h("button", { type: "button", class: "btn small", text: "💬 Thread", title: "Read the comments", onclick: open }));
+      const comments = p.thread && p.comments !== false;   // Reddit's feeds are off: no comments to show
+      if (comments && actions) actions.prepend(h("button", { type: "button", class: "btn small", text: "💬 Thread", title: "Read the comments", onclick: open }));
       const post = h("article", { class: `acc-post${p.is_read ? " watched" : ""}` },
         h("div", { class: "acc-head" },
           h("span", { class: `acc-badge p-${p.platform}`, title: this.label(p.platform), text: this.icon(p.platform) }),
           ...(p.saved ? this.authorHead(p) : [h("span", { class: "acc-name", text: p.feed_title }),
             p.author ? h("span", { class: "muted small", text: p.author }) : null]),
           h("span", { class: "muted small acc-date", title: fullDate(p.published), text: relTime(p.published) })),
-        title ? (p.thread ? h("button", { type: "button", class: "acc-post-title link-btn", text: title, onclick: open })
+        title ? (comments ? h("button", { type: "button", class: "acc-post-title link-btn", text: title, onclick: open })
           : link ? h("a", { class: "acc-post-title", href: link, target: "_blank", rel: "noopener noreferrer", text: title }) : h("div", { class: "acc-post-title", text: title })) : null,
         p.thread ? this.mediaBlock(p.media) : null,
         content, ...extras, topics, summary, actions);
@@ -661,7 +675,7 @@
     openAdd() {
       const dlg = $("#sourceDialog");
       const box = h("textarea", { rows: 6, maxlength: 20000, "aria-label": "Links, one per line",
-        placeholder: "Paste links, one per line — profiles, subreddits or single posts:\nhttps://www.reddit.com/r/homelab\nhttps://x.com/vxunderground\nhttps://bsky.app/profile/troyhunt.com\n@GossiTheDog@cyberplace.social\nhttps://t.me/somechannel\nhttps://www.linkedin.com/posts/…   (a single post)" });
+        placeholder: "Paste links, one per line — profiles or single posts:\nhttps://x.com/vxunderground\nhttps://bsky.app/profile/troyhunt.com\n@GossiTheDog@cyberplace.social\nhttps://t.me/somechannel\nhttps://www.linkedin.com/posts/…   (a single post)" });
       const list = h("ul", { class: "acc-detected small" });
       const g = Number(FW.state.settings.retention_days ?? 90);
       const keep = FW.keepPicker({ choices: KEEP_CHOICES.map(([v, l]) => [v, v === "" ? `Default (global setting: ${keepText(g)})` : l]) });
@@ -685,9 +699,16 @@
               fill(entry.row, h("strong", { class: "muted", text: `✓ already in Socials (in “${info.exists.where}”) — skipped` }), " ", h("code", { text: line }));
               return;
             }
+            if (info.off) {  // a subreddit / Reddit user while Reddit's public feeds are switched off: skipped
+              entry.text = null;
+              fill(entry.row, h("strong", { class: "status-err", text: `⛔ ${ICON[info.kind] || "👽"} · ${info.label}${info.handle ? ` · ${info.handle}` : ""} — can't be added, skipped` }),
+                " ", h("code", { text: line }), h("span", { class: "small acc-contacts acc-off", text: info.off }));
+              return;
+            }
             const what = info.kind === "unknown" ? `❓ ${info.error || "not recognised"}` : `${ICON[info.kind]} · ${info.label}${info.handle && info.kind !== "post" ? ` · ${info.handle}` : ""}`;
             entry.text = info.needs_text ? h("textarea", { rows: 3, maxlength: 20000, "aria-label": "Post text",
-              placeholder: `Optional: paste the post's text. The app first reads ${info.label}'s public preview (often the whole post, its author and picture); if ${info.label} hides it behind a login, your pasted text is used.` }) : null;
+              placeholder: info.platform === "reddit" ? "Paste the post's text: Reddit no longer lets apps read posts without signing in (November 2026), and the app never signs in for you."
+                : `Optional: paste the post's text. The app first reads ${info.label}'s public preview (often the whole post, its author and picture); if ${info.label} hides it behind a login, your pasted text is used.` }) : null;
             const contacts = info.kind === "post" && (info.contacts || []).length
               ? h("span", { class: "muted small acc-contacts", text: `Contacts: ${info.contacts.join(", ")}` })
               : info.kind === "post" ? h("span", { class: "muted small acc-contacts", text: "Contacts no outside site: paste the post's text below." }) : null;
@@ -704,7 +725,8 @@
         if (lines.length > 50) { err.textContent = "Up to 50 at a time, please."; return; }
         const items = lines.map((line) => {
           const s = seen.get(line);
-          return { line, kind: s && s.info ? s.info.kind : null, text: s && s.text ? s.text.value.trim() : "", exists: s && s.info ? s.info.exists : null };
+          return { line, kind: s && s.info ? s.info.kind : null, text: s && s.text ? s.text.value.trim() : "", exists: s && s.info ? s.info.exists : null,
+            off: s && s.info ? s.info.off : null };
         });
         const days = keep.days();
         if (Number.isNaN(days)) { err.textContent = "Custom keep time frame must be 1 day to 100 years."; return; }
@@ -718,8 +740,8 @@
           h("label", { text: "Keep (retention)" }), keep.el,
           h("label", { text: "Bridge feed links are" }), platform),
         h("ul", { class: "small src-notes" },
-          h("li", { text: "Subreddits (reddit.com/r/…) bring in every new post as it's submitted, checked every 30 minutes." }),
-          h("li", { text: "Bluesky, Mastodon, Reddit and public Telegram channels work straight away. X, Instagram, Threads, TikTok, Facebook and LinkedIn company pages go through your RSSHub bridge (Settings → Integrations → X)." }),
+          h("li", { text: "Subreddits and Reddit users can't be followed any more: Reddit switched off its public feeds in November 2026 and the app never signs in for you. A single Reddit post can still be saved — paste its text." }),
+          h("li", { text: "Bluesky, Mastodon and public Telegram channels work straight away. X, Instagram, Threads, TikTok, Facebook and LinkedIn company pages go through your RSSHub bridge (Settings → Integrations → X)." }),
           h("li", { text: "A link to one post saves just that post — its text, author, date and picture — so you can read it here. Each post link shows which outside site is asked (only official or public ways: X's embed, Bluesky's public API, the page's public link preview…). The app never logs in or gets around a login wall: if a site won't hand the post over, paste its text." }),
           h("li", { text: "Pictures load through this server when “Load images through this server” is on (Settings → Reading), otherwise straight from the platform's image server." })),
         err,
@@ -743,6 +765,7 @@
       for (const r of rows) {
         const set = (cls, text) => { r.status.className = cls; r.status.textContent = text; };
         if (r.exists) { set("muted", `already in Socials (in “${r.exists.where}”) — skipped`); continue; }
+        if (r.off) { set("status-err", "✗ skipped — Reddit switched off its public feeds (Nov 2026), so subreddits can't be followed"); continue; }
         set("muted", "adding…");
         const call = r.kind === "post"
           ? () => api("POST", "/accounts/posts", { url: r.line, ...(r.text ? { text: r.text } : {}) })

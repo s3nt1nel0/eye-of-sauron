@@ -111,6 +111,7 @@ The default compose file sets **resource limits** (`mem_limit: 512m`). Raise the
   4. **Updating later:** open the container's console (or SSH in), then `cd ~/eye-of-sauron && ./deploy/update.sh`.
      Reaching it through Tailscale: run `tailscale serve --bg 8080` once in the container and set `EOS_ALLOWED_HOSTS` to
      the `<host>.<tailnet>.ts.net` name; updates don't change any of that.
+  5. **A shell on the VM / LXC from anywhere:** see [Reaching the server itself](#reaching-the-server-itself-not-just-the-app).
 * **Option B: LXC without Docker.** Follow §4 inside the LXC.
 
 ## 4. Linux without Docker (systemd)
@@ -237,6 +238,25 @@ Never publish RSSHub to the internet: anyone who can reach it can read X through
 | Port-forwarding plain HTTP | — | **Don't** | Passwords and app passwords would travel unencrypted. |
 
 Cookies automatically become `Secure` and `__Host-`-prefixed when served over HTTPS.
+
+### Reaching the server itself, not just the app
+
+When Tailscale runs on the machine (VM, LXC or PC) that runs Docker, the same Tailscale name gives you both:
+`https://<host>.<tailnet>.ts.net` opens the app through `tailscale serve`, and a shell is one command away.
+
+1. On the server, turn on SSH:
+   - **Tailscale SSH** (easiest): `sudo tailscale set --ssh`. Tailscale checks who you are, so there are no keys or
+     passwords to manage and port 22 stays closed to the LAN. Access follows your tailnet policy (the default lets your
+     own devices in; if you see "tailnet policy does not permit", add an `ssh` rule in the admin console).
+   - **Or OpenSSH:** `sudo apt install -y openssh-server`, add your device's public key to `~/.ssh/authorized_keys`, and
+     set `PasswordAuthentication no`. It also works without Tailscale (from the LAN).
+2. From any device on your tailnet: `ssh <user>@<host>` (or the `100.x` address). `scp` / WinSCP work the same way. On
+   Android or iOS, use an SSH app such as Termius with the same name.
+
+If Tailscale only runs as a sidecar container next to the app, install it on the host as well, under its own name
+(`sudo tailscale set --hostname=<name>`). To reach the Proxmox web page (port 8006), install Tailscale on the Proxmox
+host too, or advertise your LAN with a subnet router. The hypervisor's console stays a fallback when Tailscale is down.
+Never use `tailscale funnel` for any of this.
 
 ## Where it does not fit
 

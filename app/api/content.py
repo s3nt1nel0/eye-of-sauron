@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import Field, StringConstraints
 
-from app import app_settings, atlas_sync, feed_doctor, intel, related, sources, stories, threat_actors
+from app import app_settings, atlas_sync, cve_links, feed_doctor, intel, related, sources, stories, threat_actors
 from app.scraper import ScrapeConfig
 from app.api.common import Color, HttpUrlStr, Name, StrictModel, conflict, not_found
 from app.db import get_db, now, placeholders
@@ -682,6 +682,7 @@ def list_articles(
         articles = [dict(r) for r in rows]
         _attach_tags(db, articles)
         atlas_sync.attach_ttps(db, articles)
+        cve_links.attach(db, articles)  # the CVEs each article names (chips under the title)
         if app_settings.get(db, "story_grouping"):
             stories.attach(db, articles)
     return {"total": total, "offset": offset, "limit": limit, "items": articles}
@@ -748,7 +749,7 @@ def get_article(article_id: int, _: Principal = Depends(require_read)) -> dict:
     with get_db() as db:
         row = db.execute(
             "SELECT a.id, a.feed_id, f.title AS feed_title, f.site_url AS feed_site_url, a.title, a.url, "
-            "a.author, a.content_html, a.published, a.fetched_at, a.sort_ts, a.is_read, a.is_starred, a.fulltext, a.title_original, "
+            "a.author, a.content_html, a.published, a.fetched_at, a.sort_ts, a.is_read, a.is_starred, a.fulltext, a.title_original, a.story_id, "
             "(length(a.text_content) + 1199) / 1200 AS read_minutes, "
             "length(a.text_content) AS text_length, COALESCE(f.full_text, 'auto') AS full_text_mode, "
             "(COALESCE(f.kind, 'rss') IN ('rss', 'html') AND f.social_platform IS NULL) AS full_text_possible "
@@ -760,11 +761,16 @@ def get_article(article_id: int, _: Principal = Depends(require_read)) -> dict:
         article = dict(row)
         _attach_tags(db, [article])
         atlas_sync.attach_ttps(db, [article])
+        text = db.execute("SELECT COALESCE(title, '') || '.\n' || COALESCE(text_content, '') FROM articles WHERE id = ?",
+                          (article_id,)).fetchone()[0]
+        cve_links.attach(db, [article], {article_id: text})  # every CVE it names, and whether it says it was exploited
         prefs = app_settings.get_all(db)
         load_images = prefs["load_images"]
         article["entities"] = intel.article_entities(db, article_id) if prefs["entity_chips"] else []
         # how many videos / podcast episodes name the same actors, malware, techniques… (the reader's ▶ and 🎙 buttons)
         article["related"] = related.counts(db, article_id) if prefs["related_media"] else {"videos": 0, "podcasts": 0}
+        # the same story from other sources (the reader's 🧩 row; the list folds them under "+n sources")
+        article["story"] = (stories.members(db, article_id) or []) if prefs["story_grouping"] and article["story_id"] else []
     # Re-sanitise on output (defence in depth, and honours the images setting).
     article["content_html"] = sanitize_html(article["content_html"], allow_images=load_images)
     if load_images and prefs["image_proxy"]:  # images through this server: publishers don't see the reader's IP

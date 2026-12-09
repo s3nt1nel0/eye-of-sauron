@@ -1,0 +1,326 @@
+/* 🔬 Research tab (static/research.js). Reuses the Dashboards views' classes from explorer.css (.cvx-*, .cvd-*, .srcv-*). */
+.app.mode-research { grid-template-columns: 1fr; grid-template-areas: "top" "dash"; }
+.app.mode-research .sidebar, .app.mode-research .list-pane, .app.mode-research .reader { display: none !important; }
+.app.mode-research .pane-resizer, .app.mode-research .sidebar-toggle { display: none; }
+.research-view { grid-area: dash; overflow-y: auto; background: var(--bg); padding: 0 16px 40px; }
+.rs-header { padding-top: 10px; align-items: center; gap: 6px; }
+.rs-views { border-right: 0; }
+.rs-back { flex: 0 0 auto; align-self: center; }
+.rs-pivot, .rs-pagewrap { display: flex; flex-direction: column; gap: 8px; }
+.rs-pivot { max-width: 1240px; }  /* bar, tabs and filters line up with the list */
+.rs-pivot:has(> .rs-list.has-cvss) { max-width: 1400px; }  /* room for the CVSS v3 / v4 columns */
+.rs-pivot:has(> .rs-list.has-cvss.kind-capec) { max-width: 1720px; }  /* and CAPEC's long "Leads to" */
+.rs-kinds { display: flex; gap: 4px; flex-wrap: wrap; }
+/* Pivot's lists as real tabs, with List | Tree for CWE and CAPEC */
+.rs-kindrow { display: flex; align-items: flex-end; gap: 8px 12px; flex-wrap: wrap; border-bottom: 1px solid var(--border); }
+.rs-kindtabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: thin; min-width: 0; }
+.rs-kindtabs button { font: inherit; font-weight: 600; color: var(--muted); background: transparent; border: 0; border-bottom: 3px solid transparent;
+  padding: 8px 12px 6px; cursor: pointer; white-space: nowrap; }
+.rs-kindtabs button:hover { color: var(--text); }
+.rs-kindtabs button.active { color: var(--accent); border-bottom-color: var(--accent); }
+.rs-mode { display: flex; gap: 2px; margin: 0 0 6px auto; }
+.rs-catbar { padding-top: 0; }
+.rs-idline { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.cvd-pill.rs-abs { font-size: .7em; padding: 1px 7px; }
+.rs-list.has-actors .rs-head, .rs-list.has-actors .rs-row { grid-template-columns: minmax(200px, 30rem) 64px 52px 76px 60px 56px minmax(140px, 1fr); }
+/* the tree */
+.rs-treebar { gap: 8px; }
+.rs-treebar .spacer { flex: 1 1 auto; }
+.rs-treewrap { padding: 4px 0; }
+.rs-tree { list-style: none; margin: 0; padding: 0; }
+.rs-tree .rs-tree { border-left: 1px dashed var(--border); margin-left: 22px; }
+.rs-tnode { margin: 0; }
+.rs-trow { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; padding: 4px 10px 4px 6px; border-bottom: 1px solid var(--border); }
+.rs-trow:hover { background: var(--hover); }
+.rs-ttoggle { flex: 0 0 auto; width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; font: inherit; color: var(--text);
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+.rs-ttoggle.rs-tleaf { background: transparent; border-color: transparent; color: var(--muted); cursor: default; }
+.rs-tname { flex: 1 1 260px; min-width: 0; text-align: left; font: inherit; font-size: .92em; color: var(--text); background: transparent; border: 0; padding: 2px 0; cursor: pointer; overflow-wrap: anywhere; }
+.rs-tname:hover, .rs-tname:focus-visible { text-decoration: underline; outline: none; }
+.rs-tname .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.rs-tkids { white-space: nowrap; }
+.rs-tcounts { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rs-tempty { padding: 6px 12px; }
+.rs-filters { display: flex; gap: 6px 8px; flex-wrap: wrap; align-items: center; }
+.rs-filters select { max-width: 100%; }
+.chip-toggle.kev-on { color: #d03b3b; border-color: currentColor; background: color-mix(in srgb, #d03b3b 12%, transparent); }
+/* Tables keep their columns together on wide screens (asked 2026-12-08: "huge gaps"): the name column has a ceiling,
+   numbers sit right after it, the free text column takes what is left, and the table stops at a readable width. */
+.rs-list { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; max-width: 1240px; }
+.rs-empty { margin: 0; padding: 10px 12px; }
+.rs-head, .rs-row { display: grid; grid-template-columns: minmax(200px, 30rem) 64px 52px 76px 60px minmax(140px, 1fr); gap: 4px 14px; align-items: center; padding: 8px 12px; }
+.rs-head { font-size: .74em; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; background: var(--panel-2); border-bottom: 1px solid var(--border); }
+.rs-row { width: 100%; text-align: left; font: inherit; color: var(--text); background: transparent; border: 0; border-bottom: 1px solid var(--border); cursor: pointer; }
+.rs-row:last-child { border-bottom: 0; }
+.rs-row:hover, .rs-row:focus-visible { background: var(--hover); outline: none; }
+.rs-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: .92em; }
+.rs-name span { overflow-wrap: anywhere; }
+.rs-name .mono, .rs-page .mono, .rs-mini .mono, .rs-cve .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+/* CVSS v3 / v4 averages next to Actively Exploited (KEV) */
+.rs-list.has-cvss .rs-head, .rs-list.has-cvss .rs-row { grid-template-columns: minmax(200px, 30rem) 64px 84px 64px 64px 76px 60px minmax(120px, 1fr); }
+.rs-list.has-cvss.has-actors .rs-head, .rs-list.has-cvss.has-actors .rs-row { grid-template-columns: minmax(200px, 30rem) 64px 84px 64px 64px 76px 60px 56px minmax(120px, 1fr); }
+.rs-list.has-cvss { max-width: 1400px; }
+/* CAPEC: "Leads to" carries Likelihood Of Attack · Typical Severity · weaknesses, so it gets a wider column and table */
+.rs-list.has-cvss.kind-capec { max-width: 1720px; }
+.rs-list.has-cvss.kind-capec .rs-head, .rs-list.has-cvss.kind-capec .rs-row { grid-template-columns: minmax(200px, 30rem) 64px 84px 64px 64px 76px 60px minmax(300px, 1.4fr); }
+.rs-list.has-cvss.has-actors.kind-capec .rs-head, .rs-list.has-cvss.has-actors.kind-capec .rs-row { grid-template-columns: minmax(200px, 30rem) 64px 84px 64px 64px 76px 60px 56px minmax(300px, 1.4fr); }
+.rs-head > span { white-space: normal; line-height: 1.2; }
+.rs-cvss { font-weight: 650; }
+.rs-cvss.crit, .rs-cvsspill.crit { color: #ff5c5c; }
+.rs-cvss.high, .rs-cvsspill.high { color: #ff9f43; }
+.rs-cvss.med, .rs-cvsspill.med { color: #f5c542; }
+.rs-cvss.low, .rs-cvsspill.low { color: #7bd88f; }
+.rs-cvsspill { font-size: .72em; font-variant-numeric: tabular-nums; }
+.rs-cvsspill.none { opacity: .55; }
+/* Deprecated / Obsolete CWE and CAPEC entries: listed, greyed, with a tag */
+.rs-row.rs-gone { opacity: .62; }
+.rs-row.rs-gone:hover, .rs-row.rs-gone:focus-visible { opacity: 1; }
+.rs-gonetag { color: var(--muted); border-style: dashed; text-transform: none; }
+/* ATT&CK tactic tag with its ID ("TA0002 Execution"), page header "Parent tactic" */
+.rs-tactic { display: inline-flex; gap: 5px; align-items: baseline; font-weight: 650; color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--border)); background: color-mix(in srgb, var(--accent) 30%, var(--panel)); }
+.rs-tactic code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .92em; opacity: .85; }
+.rs-tactag { display: inline-flex; gap: 6px; align-items: center; }
+.rs-tactag .rs-tactic { font-size: .9em; padding: 3px 10px; }
+.rs-parentpill { font-weight: 600; }
+/* Sub-techniques on a technique page: pick one to filter the CVE list */
+.rs-subpick .rs-mini-row { grid-template-columns: minmax(0, 1fr) auto auto auto; cursor: pointer; }
+.rs-subrow-pick.on { background: color-mix(in srgb, var(--accent) 22%, var(--panel)); box-shadow: inset 3px 0 0 var(--accent); }
+.rs-subopen { padding: 0 4px; }
+.rs-subfilter { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; padding: 6px 10px; margin: 2px 0 6px; border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--border)); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+.rs-subfilter[hidden] { display: none; }
+/* Bigger text on big screens: Research's lists and pages (not the matrices, which have their own ＋ Zoom in) */
+@media (min-width: 1280px) { .research-view .rs-host > :not(.mxv):not(.d3-view) { zoom: 1.12; } }
+@media (min-width: 1600px) { .research-view .rs-host > :not(.mxv):not(.d3-view) { zoom: 1.22; } }
+.rs-kevlink { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.rs-kevlink:hover, .rs-kevlink:focus-visible { text-decoration-style: solid; }
+.rs-kevtile { cursor: pointer; font: inherit; text-align: left; color: inherit; }
+.rs-kevtile.on { outline: 2px solid var(--danger, #e5484d); }
+.rs-top25 { font-size: .72em; }
+.rs-top25.old { opacity: .75; }
+.rs-techline { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 2px; }
+.rs-techline .rs-tactic { font-size: .8em; }
+.rs-subtoggle { cursor: pointer; color: var(--accent); }
+.rs-subtoggle:hover, .rs-subtoggle:focus-visible { text-decoration: underline; }
+.rs-subs { display: flex; flex-direction: column; background: var(--panel-2); border-bottom: 1px solid var(--border); padding: 4px 0 6px 28px; }
+.rs-subrow { display: grid; grid-template-columns: minmax(0, 1fr) 90px 70px; gap: 8px; align-items: center; text-align: left; background: transparent; border: 0; color: inherit; font: inherit; padding: 4px 12px; cursor: pointer; border-radius: 6px; }
+.rs-subrow:hover { background: var(--hover); }
+.rs-subrow .n { text-align: right; }
+.rs-kevbar { display: block; height: 3px; border-radius: 2px; background: var(--panel-2); overflow: hidden; max-width: 220px; }
+.rs-kevbar i { display: block; height: 100%; width: calc(var(--v, 0) * 100%); background: #d03b3b; }
+.rs-row .n, .rs-head .n, .rs-mini .n { text-align: right; font-variant-numeric: tabular-nums; }
+.kev-n { color: #d03b3b; font-weight: 700; }
+.rs-leads { overflow-wrap: anywhere; }
+.rs-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; font-size: .9em; padding-top: 4px; }
+.rs-pagewrap, .rs-page { max-width: 1480px; }
+.rs-nature { display: block; overflow-wrap: anywhere; }
+.rs-nature .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-weight: 650; }
+/* placeholder rows while a list loads */
+.rs-skel { display: flex; flex-direction: column; gap: 0; }
+.rs-skel-row { display: grid; grid-template-columns: minmax(0, 1fr) 70px 70px; gap: 14px; padding: 12px; border-bottom: 1px solid var(--border); }
+.rs-skel-row:last-child { border-bottom: 0; }
+.rs-skel-row span { display: block; height: 10px; border-radius: 5px; background: var(--panel-2); animation: rs-pulse 1.2s ease-in-out infinite alternate; }
+.rs-skel-row span:first-child { width: var(--w, 60%); }
+.rs-skel-head .rs-skel-row { grid-template-columns: minmax(0, 1fr); border: 0; padding: 6px 12px; }
+.rs-skel-head .rs-skel-row span:not(:first-child) { display: none; }
+@keyframes rs-pulse { from { opacity: .45; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .rs-skel-row span { animation: none; } }
+/* 🎭 Actors and 🔎 CVEs inside Research: the same idea for their tables (styles from explorer.css, narrowed here only on wide screens) */
+.research-view .acx-list { max-width: 1100px; }
+.research-view .cvx-list { max-width: 1240px; }
+@media (min-width: 861px) {
+  .research-view .acx-head, .research-view .acx-row { grid-template-columns: minmax(220px, 1fr) 88px 150px 92px 130px; }
+  .research-view .cvx-head, .research-view .cvx-row { grid-template-columns: minmax(150px, 170px) 100px 64px 92px minmax(0, 60rem); }
+}
+.rs-page { display: flex; flex-direction: column; gap: 10px; }
+.rs-page .cvd-head h2 { font-weight: 650; }
+.rs-tiles .srcv-tile { flex: 1 1 120px; }
+.rs-grid { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+.rs-cvebar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.rs-cvebar h4 { margin: 0; }
+.rs-cves { display: flex; flex-direction: column; }
+.rs-cve { display: grid; grid-template-columns: minmax(0, 1fr) 130px; grid-template-areas: "id epss" "sum sum"; gap: 3px 10px; width: 100%; text-align: left; font: inherit; color: var(--text);
+  background: transparent; border: 0; border-top: 1px solid var(--border); padding: 7px 4px; cursor: pointer; }
+.rs-cve:hover, .rs-cve:focus-visible { background: var(--hover); outline: none; }
+.rs-cve.is-kev { box-shadow: inset 3px 0 0 #d03b3b; padding-left: 8px; }
+.rs-cve-id { grid-area: id; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.rs-epss { grid-area: epss; display: flex; flex-direction: column; gap: 2px; font-variant-numeric: tabular-nums; }
+.rs-cve-sum { grid-area: sum; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rs-more { align-self: center; margin-top: 8px; }
+.rs-mini { display: flex; flex-direction: column; }
+.rs-mini-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 64px; gap: 8px; align-items: baseline; text-align: left; font: inherit; font-size: .88em; color: var(--text);
+  background: transparent; border: 0; border-top: 1px solid var(--border); padding: 5px 2px; cursor: pointer; }
+.rs-mini-row:first-child { border-top: 0; }
+.rs-mini-row:hover, .rs-mini-row:focus-visible { background: var(--hover); outline: none; }
+.rs-sub { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.rs-chipwrap { display: inline-flex; align-items: center; gap: 3px; }
+.cvd-pill.rs-derived { color: #a77400; border-color: currentColor; }
+.cvd-pill.rs-curated { color: #0a7d0a; border-color: currentColor; }
+
+/* 🎭 Actors with the CVEs / CWEs / CAPEC columns (asked 2026-12-08: separate CWE and CAPEC columns). Cells are placed by
+   name so the same row works wide (one line), medium (weaknesses on a second line) and on phones (stacked). */
+.acx-list.has-cves .acx-name, .acx-list.has-cves .ah-name { grid-area: name; }
+.acx-list.has-cves .acx-n, .acx-list.has-cves .ah-n { grid-area: n; }
+.acx-list.has-cves .acx-spark, .acx-list.has-cves .ah-spark { grid-area: spark; }
+.acx-list.has-cves .acx-seen, .acx-list.has-cves .ah-seen { grid-area: seen; }
+.acx-list.has-cves .acx-tech, .acx-list.has-cves .ah-tech { grid-area: tech; }
+.acx-list.has-cves .acx-cves, .acx-list.has-cves .ah-cves { grid-area: cves; }
+.acx-list.has-cves .acx-cwe, .acx-list.has-cves .ah-cwe { grid-area: cwe; }
+.acx-list.has-cves .acx-capec, .acx-list.has-cves .ah-capec { grid-area: capec; }
+.research-view .acx-list.has-cves { max-width: 1440px; }
+.acx-top { overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.acx-cves { font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (min-width: 1281px) {
+  .acx-list.has-cves .acx-head, .acx-list.has-cves .acx-row { grid-template-columns: minmax(200px, 1fr) 80px 120px 84px 100px 96px 150px 160px;
+    grid-template-areas: "name n spark seen tech cves cwe capec"; }
+}
+@media (min-width: 861px) and (max-width: 1280px) {
+  .acx-list.has-cves .acx-head, .acx-list.has-cves .acx-row { grid-template-columns: minmax(180px, 1fr) 80px 120px 84px 100px 96px;
+    grid-template-areas: "name n spark seen tech cves" "name cwe cwe cwe capec capec"; }
+  .acx-list.has-cves .ah-cwe, .acx-list.has-cves .ah-capec { display: none; }
+  .acx-list.has-cves .acx-cwe::before, .acx-list.has-cves .acx-capec::before { content: attr(data-l) " "; color: var(--muted); font-size: .76em; font-weight: 600; }
+}
+@media (max-width: 1280px) {  /* no CVE it exploits: "CVEs —" says so; no empty CWE / CAPEC lines */
+  .acx-list.has-cves .acx-row.no-cve .acx-cwe, .acx-list.has-cves .acx-row.no-cve .acx-capec { display: none; }
+}
+@media (max-width: 860px) {
+  .acx-list.has-cves .acx-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name n" "spark spark" "seen tech" "cves cves" "cwe cwe" "capec capec"; }
+  .acx-list.has-cves .acx-cves::before, .acx-list.has-cves .acx-cwe::before, .acx-list.has-cves .acx-capec::before { content: attr(data-l) " "; color: var(--muted); font-size: .76em; font-weight: 600; }
+}
+@media (max-width: 1100px) {
+  .rs-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 860px) {
+  .research-view { padding: 0 10px 30px; }
+  .rs-mode { margin: 4px 0 6px; }
+  .rs-tree .rs-tree { margin-left: 12px; }
+  .rs-tcounts { margin-left: 34px; flex-basis: 100%; white-space: normal; }
+  .rs-list.has-actors .rs-row { grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-areas: "name name name name name" "a b c d e" "leads leads leads leads leads"; }
+  .rs-views { overflow-x: auto; scrollbar-width: thin; width: auto; flex: 1 1 0; min-width: 0; }
+  .rs-header { flex-wrap: nowrap; }
+  .rs-views button { flex: 1 0 auto; }
+  .rs-head { display: none; }
+  .rs-row { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-areas: "name name name name" "a b c d" "leads leads leads leads"; gap: 4px 8px; }
+  .rs-list.has-cvss .rs-row, .rs-list.has-cvss.has-actors .rs-row, .rs-list.has-cvss.kind-capec .rs-row, .rs-list.has-cvss.has-actors.kind-capec .rs-row { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-areas: none; }
+  .rs-list.has-cvss .rs-name, .rs-list.has-cvss .rs-leads { grid-area: auto; grid-column: 1 / -1; }
+  .rs-name { grid-area: name; }
+  .rs-row .n { text-align: left; display: flex; flex-direction: column; font-size: .92em; }
+  .rs-row .n::before { content: attr(data-l); font-size: .72em; color: var(--muted); font-weight: 600; }
+  .rs-leads { grid-area: leads; }
+  .rs-filters select, .rs-filters .chip-toggle { flex: 1 1 140px; }
+}
+@media (max-width: 480px) {
+  .rs-cve { grid-template-columns: minmax(0, 1fr); grid-template-areas: "id" "epss" "sum"; }
+  .rs-epss { flex-direction: row; align-items: center; gap: 8px; }
+  .rs-epss .cvd-bar { flex: 1 1 auto; }
+  .rs-kinds .btn { flex: 1 1 45%; }
+}
+@media (pointer: coarse) {
+  .rs-row, .rs-cve { min-height: 48px; }
+  .rs-ttoggle { width: 40px; height: 40px; }
+  .rs-kindtabs button { min-height: 44px; }
+  .rs-mini-row { min-height: 40px; }
+}
+@media (max-height: 500px) {
+  .rs-header { position: static; }
+}
+
+/* ---- weakness / attack pattern pages: CVEs and links | details (cwe.mitre.org / capec.mitre.org sections) */
+.rs-pagetabs { border-bottom: 1px solid var(--border); margin: 4px 0 8px; }
+.rs-pillbtn { cursor: pointer; font: inherit; font-size: .78em; }
+/* Details: sections flow into as many ~460 px columns as the screen holds (no row gaps); long tables span the full width */
+/* 📖 Details: wide boxes full width; the rest in columns (packDetails), each column's last box stretched: no gaps */
+.rs-details { display: flex; flex-direction: column; gap: 12px; }
+.rs-details > .rs-dsec, .rs-dcol > .rs-dsec { margin: 0; min-width: 0; box-sizing: border-box; }
+.rs-dcols { display: flex; gap: 12px; align-items: stretch; }
+.rs-dcol { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.rs-dcol > .rs-dsec:last-child { flex-grow: 1; }
+.rs-dcols.packing { align-items: flex-start; } .rs-dcols.packing .rs-dsec:last-child { flex-grow: 0; }
+.rs-dsec h4 { font-size: 1.02em; margin: 0 0 8px; }
+.rs-dsec .rs-dtext, .rs-dsec .rs-dlist { line-height: 1.55; font-size: .95em; }
+.rs-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 10px; }
+.rs-dsec:not(.wide) .rs-cards { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.rs-card { min-width: 0; }
+.rs-dtable .muted.small { font-size: .92em; line-height: 1.45; }
+.rs-dsec.wide .rs-members { grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 6px 16px; }
+.rs-dsec.wide .rs-card { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); }
+.rs-dsec.wide .rs-card:last-child { border-bottom: 1px solid var(--border); }
+/* code / diagram boxes, as MITRE's sites show them */
+.rs-codebox { margin: 8px 0; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, #000 35%, var(--panel)); overflow: hidden; }
+.rs-codebox.bad { border-color: color-mix(in srgb, #d03b3b 60%, var(--border)); }
+.rs-codebox.good { border-color: color-mix(in srgb, #3ba55d 60%, var(--border)); }
+.rs-codehead { display: flex; gap: 10px; align-items: center; padding: 4px 10px; font-size: .8em; border-bottom: 1px solid var(--border); background: color-mix(in srgb, #000 20%, var(--panel)); }
+.rs-codetag { font-weight: 700; } .rs-codetag.bad { color: #ff6b6b; } .rs-codetag.good { color: #5fd38a; }
+.rs-codebox pre { margin: 0; padding: 10px 12px; overflow-x: auto; white-space: pre; line-height: 1.5; }
+.rs-codebox code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .9em; }
+.rs-demos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr)); gap: 12px; }
+.rs-demo { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); min-width: 0; }
+.rs-demo h5 { margin: 0 0 6px; font-size: .95em; }
+/* Execution Flow: Explore | Experiment | Exploit side by side, numbered steps */
+.rs-flows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 12px; }
+.rs-flow { min-width: 0; }
+.rs-phase { margin: 0 0 8px; padding: 4px 10px; border-radius: 6px; font-size: .95em; background: color-mix(in srgb, var(--accent) 18%, var(--panel)); color: var(--text); }
+.rs-step { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; padding: 8px 0; border-bottom: 1px dashed var(--border); }
+.rs-step:last-child { border-bottom: 0; }
+.rs-stepn { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; font-weight: 700; font-size: .9em;
+  background: color-mix(in srgb, var(--accent) 35%, var(--panel)); color: var(--text); }
+.rs-steptitle { display: block; margin-bottom: 2px; }
+.rs-techs summary { cursor: pointer; font-size: .85em; color: var(--muted); margin-top: 4px; }
+.rs-level { margin-right: 6px; }
+.rs-pagewrap.rs-wide, .rs-pagewrap.rs-wide .rs-page { max-width: 1900px; }
+.rs-dtext { margin: 2px 0; line-height: 1.45; overflow-wrap: anywhere; }
+.rs-ditem { padding: 6px 0; border-bottom: 1px dashed var(--border); }
+.rs-ditem:last-child { border-bottom: 0; }
+.rs-dmeta { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+.rs-dlist { margin: 2px 0; padding-left: 18px; line-height: 1.45; overflow-wrap: anywhere; }
+.rs-dl { margin: 0; } .rs-dl dt { font-weight: 600; margin-top: 4px; } .rs-dl dd { margin: 0 0 4px 12px; color: var(--muted); font-size: .9em; }
+.rs-dtable-wrap { overflow-x: auto; }
+.rs-dtable { border-collapse: collapse; width: 100%; font-size: .95em; }
+.rs-dtable th, .rs-dtable td { text-align: left; vertical-align: top; padding: 4px 6px; border-bottom: 1px solid var(--border); overflow-wrap: break-word; }
+.rs-dtable th { color: var(--muted); font-weight: 600; font-size: .9em; white-space: nowrap; }
+.rs-dtable td:first-child { min-width: 9em; width: 22%; }  /* Scope / Phase / Reference */
+.rs-dtable td:nth-child(3) { white-space: nowrap; }  /* Likelihood */
+.rs-dref { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.rs-map-prohibited, .rs-map-discouraged { color: var(--warn); }
+
+/* ---- 🛡 D3FEND: the matrix (7 Defensive Tactics), and a Defensive Technique's page */
+.d3-view { display: flex; flex-direction: column; gap: 8px; }
+.d3-bar { flex-wrap: wrap; align-items: center; gap: 8px; }
+.d3-title { font-size: 1.05em; margin-right: 4px; }
+.d3-bar select { max-width: 100%; }
+.d3-sum { margin: 0; }
+.d3-group { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+.d3-wrap { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 8px; overflow-x: auto; }
+.d3-grid { display: grid; grid-template-columns: repeat(7, minmax(150px, 1fr)); gap: 6px; align-items: start; min-width: 1050px; }
+.d3-grid.mx-zoomed { font-size: 144%; grid-template-columns: repeat(7, minmax(290px, 1fr)); min-width: 2080px; }
+.d3-col { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.d3-tactic { display: flex; flex-direction: column; padding: 6px 6px 8px; border-bottom: 2px solid var(--accent); margin-bottom: 4px; position: sticky; top: 0; background: var(--panel); z-index: 1; }
+.d3-cell { display: flex; justify-content: space-between; gap: 6px; text-align: left; font: inherit; font-size: .74em; line-height: 1.25; color: var(--text); cursor: pointer;
+  border: 1px solid var(--border); border-radius: 4px; padding: 3px 5px; background: color-mix(in srgb, var(--accent) calc(var(--heat, 0) * 100%), var(--panel)); }
+.d3-cell.top { font-weight: 600; font-size: .78em; margin-top: 4px; }
+.d3-cell.lvl-1 { margin-left: 8px; } .d3-cell.lvl-2 { margin-left: 16px; } .d3-cell.lvl-3 { margin-left: 24px; } .d3-cell.lvl-4 { margin-left: 32px; }
+.d3-cell.zero { color: var(--muted); }
+.d3-cell:hover, .d3-cell:focus-visible { border-color: var(--text); }
+.d3-id { color: var(--muted); font-size: .9em; font-weight: 400; }
+.d3-n { font-variant-numeric: tabular-nums; flex: 0 0 auto; font-weight: 600; }
+.d3-jump { display: none; gap: 4px; flex-wrap: wrap; }
+.d3-fw { border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; margin: 4px 0; }
+.d3-fw summary { cursor: pointer; padding: 2px 0; }
+.d3-offlist { display: flex; flex-direction: column; gap: 3px; padding: 4px 0; max-height: 420px; overflow-y: auto; }
+.d3-off { font-size: .88em; line-height: 1.35; overflow-wrap: anywhere; }
+.d3-via { font-size: .82em; }
+@media (max-width: 1100px) {
+}
+@media (max-width: 760px) {  /* phones: one Defensive Tactic under the other instead of a 7-column grid */
+  .d3-grid, .d3-grid.mx-zoomed { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+  .d3-jump { display: flex; }
+  .d3-col { scroll-margin-top: 70px; }
+  .d3-wrap { overflow-x: visible; }
+  .d3-tactic { position: static; flex-direction: row; justify-content: space-between; align-items: baseline; }
+  .d3-cell { font-size: .85em; }
+  .d3-bar select { flex: 1 1 100%; }
+}
+@media (pointer: coarse) {
+  .d3-cell { min-height: 40px; align-items: center; }
+}

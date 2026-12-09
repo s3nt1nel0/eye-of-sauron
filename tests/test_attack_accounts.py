@@ -728,6 +728,7 @@ def test_accounts_bridge_routes_for_bridge_only_sites():
         A.detect("https://www.instagram.com/nasa/", None, None)          # no bridge configured
 
 
+@mock.patch("app.social_posts.REDDIT_OFF", False)  # the feed code is kept for if Reddit opens its feeds again
 def test_add_single_posts_by_link(authed):
     from app import netguard
 
@@ -820,6 +821,7 @@ def test_every_video_gets_a_topic_channel_then_general(authed):
                           "WHERE x.article_id = v.article_id)").fetchone()[0] == 0
 
 
+@mock.patch("app.social_posts.REDDIT_OFF", False)  # the feed code is kept for if Reddit opens its feeds again
 def test_accounts_recognise_subreddit_and_filter_several(authed):
     """One ＋: links are recognised (post / subreddit / account) without fetching; a subreddit follows its newest
     posts, is named r/…, checked every 30 min, keeps the chosen retention, and a Reddit rate limit doesn't block it.
@@ -853,6 +855,7 @@ def test_accounts_recognise_subreddit_and_filter_several(authed):
     assert authed.get(f"/api/v1/accounts/shelves?platforms=bluesky").status_code == 200
 
 
+@mock.patch("app.social_posts.REDDIT_OFF", False)  # the feed code is kept for if Reddit opens its feeds again
 def test_reddit_rate_limit_first_posts_dedupe_and_migration(authed):
     """A 429 waits instead of counting as a failure; the posts from the add check are stored at once (no second
     request); a subreddit already followed under its old address is not added twice; old subreddit accounts move
@@ -922,6 +925,7 @@ def test_linkedin_post_gets_links_and_public_preview_image(authed):
     assert "<script" not in social_posts.para_html("<script>alert(1)</script> https://a.example")
 
 
+@mock.patch("app.social_posts.REDDIT_OFF", False)  # the feed code is kept for if Reddit opens its feeds again
 def test_reading_view_reddit_media_and_thread(authed):
     """☰ Read: full posts; Reddit posts carry their own text and photos / video / gallery (only Reddit/Imgur https
     hosts), and a thread endpoint returns the post with its comments from the post's public feed."""
@@ -970,3 +974,45 @@ def test_reading_view_reddit_media_and_thread(authed):
                            (fid, now(), now())).lastrowid
     assert authed.get(f"/api/v1/accounts/posts/{other}/thread").status_code == 422
     assert authed.get("/api/v1/accounts/posts/999999/thread").status_code == 404
+
+
+def test_reddit_feeds_switched_off_says_so_and_pauses(authed):
+    """Reddit switched off its public feeds (Nov 2026): a subreddit is recognised but refused with a plain reason
+    before Reddit is asked; a single Reddit post needs its pasted text (no site contacted); existing subreddit
+    accounts are paused once at start-up with the reason (posts kept), and Socials shows a notice."""
+    from app import social_posts
+    from app.db import get_db, now
+    from app.main import _pause_reddit_feeds
+
+    assert social_posts.REDDIT_OFF is True
+    rec = authed.post("/api/v1/accounts/recognize", json={"input": "https://www.reddit.com/r/cybersecurity/?c=f1z7n8telis"}).json()
+    assert rec["kind"] == "community" and rec["handle"] == "r/cybersecurity" and "switched off" in rec["off"]
+    assert authed.post("/api/v1/accounts/recognize", json={"input": "https://bsky.app/profile/troyhunt.com"}).json()["off"] is None
+    with mock.patch("app.netguard.request") as net:
+        for link in ("https://www.reddit.com/r/Infosec/?c=k07oz8xa13", "https://www.reddit.com/user/spez"):
+            r = authed.post("/api/v1/accounts", json={"input": link})
+            assert r.status_code == 422 and "switched off" in r.json()["detail"]
+        post = authed.post("/api/v1/accounts/recognize", json={"input": "https://www.reddit.com/r/netsec/comments/abc123/x/"}).json()
+        assert post["kind"] == "post" and post["needs_text"] is True and post["contacts"] == []
+        r = authed.post("/api/v1/accounts/posts", json={"url": "https://www.reddit.com/r/netsec/comments/abc123/x/"})
+        assert r.status_code == 422 and "copy the post" in r.json()["detail"].lower()
+        r = authed.post("/api/v1/accounts/posts", json={"url": "https://www.reddit.com/r/netsec/comments/abc123/x/",
+                                                        "text": "A CVE write-up worth reading."})
+        assert r.status_code == 201, r.text
+        assert authed.get(f"/api/v1/accounts/posts/{r.json()['id']}/thread").status_code == 422
+    assert not net.called                                                    # Reddit was never asked
+    with get_db() as db:
+        sub = db.execute("INSERT INTO feeds (title, url, created_at, social_platform) VALUES ('r/homelab', "
+                         "'https://www.reddit.com/r/homelab/new/.rss?limit=100', ?, 'reddit')", (now(),)).lastrowid
+        plain = db.execute("INSERT INTO feeds (title, url, created_at) VALUES ('Reddit NetSec', 'https://www.reddit.com/r/netsec/.rss', ?)",
+                           (now(),)).lastrowid
+        db.execute("DELETE FROM sync_state WHERE key = 'reddit_feeds_paused_v1'")
+        assert _pause_reddit_feeds(db) >= 1
+        row = db.execute("SELECT enabled, last_error, error_count FROM feeds WHERE id = ?", (sub,)).fetchone()
+        assert row["enabled"] == 0 and "switched off" in row["last_error"] and row["error_count"] >= 1
+        assert db.execute("SELECT enabled FROM feeds WHERE id = ?", (plain,)).fetchone()[0] == 1   # Articles feed untouched
+        db.execute("UPDATE feeds SET enabled = 1 WHERE id = ?", (sub,))                          # switched back on by hand
+        assert _pause_reddit_feeds(db) == 0                                                       # ...is left alone
+        db.execute("UPDATE feeds SET enabled = 0 WHERE id = ?", (sub,))
+    off = authed.get("/api/v1/accounts/meta").json()["reddit_off"]
+    assert off and off["paused"] >= 1 and "switched off" in off["notice"]

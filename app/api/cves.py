@@ -59,6 +59,28 @@ def meta(_: Principal = Depends(require_read)) -> dict:
         return cve_analytics.meta(db)
 
 
+# ============================================================================ vulnerability-intelligence sources
+JobName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z-]{2,30}$")]
+
+
+@router.get("/sources")
+def sources(_: Principal = Depends(require_read)) -> dict:
+    """Source health and counts: CVE List, NVD, KEV, CWE, EPSS, CAPEC, CTID, CISA advisories (one row per source)."""
+    from app import vuln_sync
+
+    return vuln_sync.status()
+
+
+@router.post("/sources/{job}/run", dependencies=[Depends(rate_limit("cve_sync", 6))])
+def run_source(job: JobName, principal: Principal = Depends(require_write)) -> dict:
+    from app.vuln_sync import JOBS, vuln_sync
+
+    if job not in JOBS and job != "cvelist-backfill":
+        raise HTTPException(status_code=422, detail="Unknown source")
+    audit("vuln_source_run_requested", principal, job=job)
+    return {"started": vuln_sync.run_now(job), "queued": True}
+
+
 @router.get("/{cve_id}")
 def get_cve(cve_id: str, _: Principal = Depends(require_read)) -> dict:
     cve_id = cve_id.upper()
@@ -80,8 +102,42 @@ def get_cve(cve_id: str, _: Principal = Depends(require_read)) -> dict:
         out["categories"] = [dict(r) for r in db.execute(
             "SELECT k.slug, k.name FROM cve_category_map m JOIN cve_categories k ON k.id = m.category_id "
             "WHERE m.cve_id = ? ORDER BY k.position", (cve_id,))]
+        _intel(db, cve_id, out)
     out["links"] = {"nvd": f"https://nvd.nist.gov/vuln/detail/{cve_id}", "cve_org": f"https://www.cve.org/CVERecord?id={cve_id}"}
     return out
+
+
+def _intel(db: sqlite3.Connection, cve_id: str, out: dict) -> None:
+    """Scores by source, EPSS trend, ATT&CK links, CAPEC patterns, advisories, actors, environments (2026-12-08)."""
+    from app import cve_env
+
+    out["scores"] = [dict(r) for r in db.execute(
+        "SELECT source, provider, version, score, severity, vector FROM cve_scores WHERE cve_id = ? "
+        "ORDER BY CASE source WHEN 'cna' THEN 0 WHEN 'adp' THEN 1 ELSE 2 END, version DESC", (cve_id,))]
+    out["kev_cwes"] = json.loads(out.get("kev_cwes") or "[]")
+    out["epss_history"] = [dict(r) for r in db.execute(
+        "SELECT day, epss, epss_pct FROM epss_history WHERE cve_id = ? ORDER BY day", (cve_id,))]
+    out["attack"] = [dict(r) for r in db.execute(
+        "SELECT a.technique_id, a.confidence, a.source, a.mapping_type, t.name, t.tactics, t.domain, t.url "
+        "FROM cve_attack a LEFT JOIN attack_techniques t ON t.id = a.technique_id WHERE a.cve_id = ? "
+        "ORDER BY a.confidence DESC, a.technique_id", (cve_id,))]
+    for a in out["attack"]:
+        a["tactics"] = json.loads(a["tactics"] or "[]")
+    out["capec"] = [dict(r) for r in db.execute(
+        "SELECT DISTINCT p.id, p.name, p.abstraction, p.likelihood, p.severity FROM cve_cwes w "
+        "JOIN capec_cwes c ON c.cwe_id = w.cwe_id JOIN capec_patterns p ON p.id = c.capec_id "
+        "WHERE w.cve_id = ? AND p.status NOT IN ('Deprecated', 'Obsolete') ORDER BY p.id LIMIT 30", (cve_id,))]
+    out["advisories"] = [dict(r) for r in db.execute(
+        "SELECT a.id, a.issuer, a.kind, a.title, a.published, a.updated, a.vendor, a.sectors, a.max_score, a.url "
+        "FROM advisory_cves c JOIN advisories a ON a.id = c.advisory_id WHERE c.cve_id = ? ORDER BY a.published DESC", (cve_id,))]
+    for a in out["advisories"]:
+        a["sectors"] = json.loads(a["sectors"] or "[]")
+    out["actors"] = [dict(r) for r in db.execute(
+        "SELECT x.actor_id, e.name, x.source, x.confidence, x.articles FROM cve_actors x JOIN entities e ON e.id = x.actor_id "
+        "WHERE x.cve_id = ? ORDER BY x.confidence = 'curated' DESC, x.confidence = 'stated' DESC, x.articles DESC", (cve_id,))]
+    out["article_count"] = db.execute("SELECT COUNT(*) FROM article_cves WHERE cve_id = ?", (cve_id,)).fetchone()[0]
+    out["env"] = {e: out.get(f"env_{e}") or 0 for e in cve_env.ENVS}
+    out["env_why"] = cve_env.explain(db, cve_id)
 
 
 # ============================================================================ categories

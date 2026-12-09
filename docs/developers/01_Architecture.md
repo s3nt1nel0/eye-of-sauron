@@ -93,7 +93,18 @@ This document explains how Eye of Sauron is put together, so you can find your w
 | `collection_packs.py` | Ready-made collections (data only): packs of collections and the keyword rules that fill them |
 | `feed_doctor.py` | Feed troubleshooter: DNS, fetch, redirect/HTTPS/declared-feed/common-path checks with a request budget; background job for many feeds |
 | `combined_analytics.py` | "News articles + CVEs" widgets: runs the article and CVE queries with their own filters and merges them (KPI pair, two-series time chart, mixed list) |
-| `cve_sync.py`, `cve_classify.py` | CVE ingestion and classification |
+| `cve_sync.py`, `cve_classify.py` | CVE ingestion (NVD enrichment, CISA KEV, CWE / CAPEC catalogs) and classification |
+| `cvelist.py` | The official CVE List (cvelistV5): 10-minute deltas, hourly catch-up, one-time full read; CNA + CISA ADP data |
+| `epss.py` | FIRST EPSS daily scores and history |
+| `cve_attack.py` | CVE → ATT&CK links: curated (CTID Mappings Explorer) and derived (CWE → CAPEC → ATT&CK) |
+| `advisories.py` | CISA CSAF advisories (ICS, medical, IT) |
+| `ghsa.py` | GitHub Advisory Database (reviewed + malware), budget-aware, resumable |
+| `d3fend.py` | MITRE D3FEND ontology and mappings (weekly) |
+| `mitre_details.py` | CWE / CAPEC detail sections, keeping MITRE's paragraphs, code boxes and lists |
+| `cve_env.py`, `cve_links.py` | Environment relevance per CVE / article; article ↔ CVE and actor ↔ CVE links |
+| `vuln_sync.py`, `sync_runs.py` | Scheduling of the vulnerability syncs; per-run source health |
+| `research.py`, `research_d3fend.py`, `attack_path.py` | 🔬 Research pivots, pages, trees and D3FEND views (in-memory indexes, rebuilt in the background) |
+| `dash_views.py`, `dash_actors.py` | 🔎 CVE explorer, ▦ matrices, 🩺 sources, "since your last visit", 🎭 actor directory |
 | `webhooks.py` | Signed outbound webhooks |
 | `integrations.py` | Encrypted settings for YouTube / X / Telegram / AI |
 | `ai.py` | AI provider layer, budget, output cleaning, article summaries |
@@ -111,7 +122,9 @@ This document explains how Eye of Sauron is put together, so you can find your w
 | `content.py` | `/folders`, `/feeds`, `/articles`, `/tags`, `/sidebar` | Core reader |
 | `automation.py` | `/rules`, `/webhooks`, `/settings`, `/opml` | |
 | `insights.py` | `/watchlists`, `/dashboards`, `/analytics` | |
-| `cves.py` | `/cves/*` | |
+| `cves.py` | `/cves/*` | Includes `/cves/sources` and `POST /cves/sources/{job}/run` |
+| `research.py` | `/research/*` | 🔬 Research: status, pivot, tree, pages, D3FEND |
+| `dashviews.py` | `/dash/*` | CVE explorer, matrices, sources, pulse, actors |
 | `history.py` | `/feeds/{id}/details`, `/feeds/{id}/backfill`, `/history/backfill-all`, `/history/status` | All-feeds back-fill is admin-only |
 | `scrape.py` | `/scrape/*` | |
 | `sources.py` | `/sources/resolve`, `/integrations/*` | |
@@ -135,6 +148,8 @@ Plain ES2020 modules loaded with `defer`, sharing helpers through `window.FW`:
 | `ai.js` | Settings → AI, ✨ Summarize, Settings → Alerts & digests |
 | `threatmap.js` | 🌍 Threat Map (SVG choropleth from `world-map.json` + analytics breakdowns; category / actor / attack-type focus, sectors list, drill-down; vendor live-map links) |
 | `dashboard.js`, `charts.js`, `cve.js` | Dashboards, SVG charts, CVE tracker |
+| `research.js`, `d3fend.js` | 🔬 Research (pivot, pages, tree, back/forward via `#research/…`) and the 🛡 D3FEND matrix |
+| `explorer.js`, `actors.js` | 🔎 CVE explorer, ▦ MITRE matrices, 🩺 sources, 🎭 actors |
 | `*.css` | Theme tokens in `styles.css`; feature styles per file |
 
 ## 4. Data model

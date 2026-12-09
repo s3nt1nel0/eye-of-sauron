@@ -1,5 +1,9 @@
 """CVE ingestion from official sources.
 
+Since 2026-12-08 the official CVE List (app/cvelist.py) is the source of truth for CVE records; NVD enriches them
+(its analysis status, its own CVSS, CPE configurations, CWEs). A record NVD has that the CVE List hasn't sent yet is
+stored from NVD until the CVE List copy arrives.
+
 * **NVD CVE API 2.0** (https://services.nvd.nist.gov/rest/json/cves/2.0) - the source NIST
   recommends since retiring its RSS and legacy JSON feeds. Back-fill by publication date, then
   incremental sync by last-modified date. Public rate limit: 5 requests / 30 s (50 with a free
@@ -29,7 +33,7 @@ from urllib.parse import urlencode
 
 from defusedxml import ElementTree as SafeET
 
-from app import app_settings, cve_classify, netguard
+from app import app_settings, cve_classify, netguard, sync_runs
 from app.config import get_settings
 from app.db import get_db, now
 
@@ -45,6 +49,8 @@ CWE_RE = re.compile(r"^CWE-(\d{1,5})$")
 OWASP_RE = re.compile(r"OWASP Top Ten (20\d\d) Category (A\d\d):20\d\d\s*-\s*(.+)$")
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "NONE", "UNSCORED")
 PAGE_SIZE = 1000
+HISTORY_PAGE_SIZE = 2000   # NVD's maximum; used by the one-time history read
+HISTORY_START = datetime(1999, 1, 1, tzinfo=timezone.utc)
 MAX_PAGES_PER_RUN = 300
 MAX_WINDOW_DAYS = 119  # NVD allows at most 120 days per date range
 KEV_INTERVAL = 6 * 3600
@@ -195,6 +201,21 @@ def parse_nvd(item: dict) -> dict | None:
         if len(refs) >= 8:
             break
     kev_added = _ts(cve.get("cisaExploitAdd"))
+    nvd_scores = []
+    for key, ver in (("cvssMetricV40", "4.0"), ("cvssMetricV31", "3.1"), ("cvssMetricV30", "3.0"), ("cvssMetricV2", "2.0")):
+        for entry in (cve.get("metrics") or {}).get(key) or []:
+            if not isinstance(entry, dict) or entry.get("type") != "Primary":
+                continue
+            data = entry.get("cvssData") or {}
+            sc = data.get("baseScore")
+            if isinstance(sc, bool) or not isinstance(sc, (int, float)) or not 0 <= sc <= 10:
+                continue
+            sev = str(data.get("baseSeverity") or entry.get("baseSeverity") or "").upper()
+            vec = data.get("vectorString")
+            nvd_scores.append({"version": ver, "provider": _text(entry.get("source"), 60) or "nvd@nist.gov", "score": float(sc),
+                               "severity": sev if sev in SEVERITIES[:5] else _severity_for(float(sc)),
+                               "vector": vec[:200] if isinstance(vec, str) else None})
+            break
     return {
         "id": cve_id, "published": _ts(cve.get("published")), "last_modified": _ts(cve.get("lastModified")),
         "status": _text(cve.get("vulnStatus"), 40), "description": _text(desc, 4000), "score": score,
@@ -202,13 +223,44 @@ def parse_nvd(item: dict) -> dict | None:
         "kev": 1 if kev_added else 0, "kev_added": kev_added, "kev_due": _ts(cve.get("cisaActionDue")),
         "kev_name": _text(cve.get("cisaVulnerabilityName"), 300) or None,
         "exploitation": exploitation, "refs": json.dumps(refs), "cwes": cwes, "products": _products(cve),
+        "nvd_scores": nvd_scores,
     }
 
 
+def _enrich(db, r: dict) -> None:
+    """NVD data for a record the CVE List already gave us: NVD's status, scores, CWEs and products are added; the CVE
+    List's description, references, CNA/ADP scores and state stay."""
+    db.execute(
+        "UPDATE cves SET nvd_status = ?, last_modified = MAX(COALESCE(last_modified, 0), COALESCE(?, 0)), "
+        "status = CASE WHEN record_state = 'REJECTED' THEN 'Rejected' WHEN ? IN ('', 'Rejected') THEN status ELSE ? END, "
+        "kev = MAX(kev, ?), kev_added = COALESCE(kev_added, ?), kev_due = COALESCE(?, kev_due), kev_name = COALESCE(kev_name, ?), "
+        "exploitation = COALESCE(exploitation, ?) WHERE id = ?",
+        (r["status"] or None, r["last_modified"], r["status"] or "", r["status"], r["kev"], r["kev_added"], r["kev_due"],
+         r["kev_name"], r["exploitation"], r["id"]))
+
+
 def upsert(db, records: Iterable[dict], source: str = "nvd") -> list[str]:
+    from app import cvelist
+
     ids: list[str] = []
     ts = now()
     for r in records:
+        have = db.execute("SELECT source FROM cves WHERE id = ?", (r["id"],)).fetchone()
+        if have is not None and have["source"] == "cvelist" and source == "nvd":
+            _enrich(db, r)
+            db.execute("DELETE FROM cve_scores WHERE cve_id = ? AND source = 'nvd'", (r["id"],))
+            db.executemany("INSERT OR REPLACE INTO cve_scores (cve_id, source, provider, version, score, severity, vector) "
+                           "VALUES (?, 'nvd', ?, ?, ?, ?, ?)",
+                           [(r["id"], s["provider"], s["version"], s["score"], s["severity"], s["vector"]) for s in r.get("nvd_scores") or []])
+            db.executemany("INSERT OR IGNORE INTO cve_cwes (cve_id, cwe_id) VALUES (?, ?)", [(r["id"], c) for c in r["cwes"]])
+            db.executemany(
+                "INSERT OR IGNORE INTO cve_products (cve_id, vendor_key, product_key, vendor_label, product_label) VALUES (?,?,?,?,?)",
+                [(r["id"], vk, pk, vl, pl) for (vk, pk), (vl, pl) in r["products"].items()])
+            cvelist.refresh_best(db, r["id"])
+            ids.append(r["id"])
+            continue
+        if have is not None and have["source"] == "cvelist":
+            continue  # a KEV placeholder never replaces a CVE List record
         db.execute(
             "INSERT INTO cves (id, published, last_modified, status, description, score, cvss_version, severity, vector, "
             "kev, kev_added, kev_due, kev_name, exploitation, refs, source, fetched_at) "
@@ -224,6 +276,12 @@ def upsert(db, records: Iterable[dict], source: str = "nvd") -> list[str]:
              r["severity"], r["vector"], r["kev"], r["kev_added"], r["kev_due"], r["kev_name"], r["exploitation"],
              r["refs"], source, ts),
         )
+        if source == "nvd":
+            db.execute("UPDATE cves SET nvd_status = ? WHERE id = ?", (r["status"] or None, r["id"]))
+            db.execute("DELETE FROM cve_scores WHERE cve_id = ? AND source = 'nvd'", (r["id"],))
+            db.executemany("INSERT OR REPLACE INTO cve_scores (cve_id, source, provider, version, score, severity, vector) "
+                           "VALUES (?, 'nvd', ?, ?, ?, ?, ?)",
+                           [(r["id"], s["provider"], s["version"], s["score"], s["severity"], s["vector"]) for s in r.get("nvd_scores") or []])
         db.execute("DELETE FROM cve_cwes WHERE cve_id = ?", (r["id"],))
         db.executemany("INSERT OR IGNORE INTO cve_cwes (cve_id, cwe_id) VALUES (?, ?)", [(r["id"], c) for c in r["cwes"]])
         db.execute("DELETE FROM cve_products WHERE cve_id = ?", (r["id"],))
@@ -274,10 +332,10 @@ class NvdClient:
             return data
         raise SyncError("NVD request failed")
 
-    def iterate(self, params: dict[str, str], stop: threading.Event, progress) -> Iterable[list[dict]]:
+    def iterate(self, params: dict[str, str], stop: threading.Event, progress, page_size: int = PAGE_SIZE) -> Iterable[list[dict]]:
         start, pages = 0, 0
         while not stop.is_set() and pages < MAX_PAGES_PER_RUN:
-            data = self.get({**params, "resultsPerPage": str(PAGE_SIZE), "startIndex": str(start)})
+            data = self.get({**params, "resultsPerPage": str(page_size), "startIndex": str(start)})
             batch = [r for r in (parse_nvd(v) for v in data["vulnerabilities"]) if r]
             yield batch
             total = int(data.get("totalResults") or 0)
@@ -310,8 +368,31 @@ def _fetch_json(url: str, max_bytes: int) -> Any:
 
 
 # =========================================================================== CWE catalog
-def parse_cwe_zip(blob: bytes) -> tuple[list[tuple[int, str, str]], list[tuple[int, str, str, str]]]:
-    """Return (entries [(id, name, kind)], owasp [(cwe_id, edition, code, name)]) from cwec_latest.xml.zip."""
+CWE_VIEWS = {"1000": 1000, "1003": 1003}      # Research Concepts (every nature); simplified mapping (ChildOf only)
+CWE_NATURES = {"ChildOf", "CanPrecede", "PeerOf", "CanAlsoBe", "Requires", "Overlaps", "StartsWith"}
+# Views whose categories / members become 'MemberOf' rows: every view that isn't Deprecated / Obsolete (2026-12-09, for
+# filtering by Top lists as cwe.mitre.org's External Mappings do: CWE Top 25s, OWASP Top Tens, hardware lists, SEI CERT,
+# CISQ, ISA/IEC 62443...). Slice views list their members directly; graph views list categories, whose members carry
+# the view's ID. These are always kept, even if MITRE marks them otherwise: Software Development, Hardware Design,
+# Comprehensive Categorization.
+CWE_MEMBER_VIEWS = {699, 1194, 1400}
+CWE_SKIP_VIEW_STATUS = {"deprecated"}   # Obsolete views (2009-2011 CWE/SANS Top 25, OWASP 2004-2013...) are kept
+# Implicit views are defined by an XPath Filter, not a member list. Three simple forms are recognised by pattern (no XPath
+# is evaluated): a taxonomy mapping (ISA/IEC 62443), a language (C, C++, Java, PHP) and a technology class (Mobile).
+CWE_FILTERS = {
+    "taxonomy": re.compile(r"^/Weakness_Catalog/Weaknesses/Weakness\[\./Taxonomy_Mappings/Taxonomy_Mapping/@Taxonomy_Name='([^'\]]{1,80})'\]$"),
+    "language": re.compile(r"^/Weakness_Catalog/Weaknesses/Weakness\[\./Applicable_Platforms/Language/@Name='([^'\]]{1,40})'\]$"),
+    "technology": re.compile(r"^/Weakness_Catalog/Weaknesses/Weakness\[\./Applicable_Platforms/Technology/@Class='([^'\]]{1,40})'\]$"),
+}
+TOP25_RE = re.compile(r"\b(\d{4}) CWE Top 25\b")
+
+
+def parse_cwe_zip(blob: bytes) -> tuple[list[tuple], list[tuple[int, str, str, str]], list[tuple[int, int, str, int, str]], list[tuple[int, str]]]:
+    """Return (entries [(id, name, kind, abstraction, status, description, details JSON)], owasp [(cwe_id, edition, code,
+    name)], relations [(cwe_id, parent_id, nature, view_id, ordinal)], examples [(cwe_id, cve_id)]) from cwec_latest.xml.zip.
+    kind = weakness | grouping (category) | view."""
+    from app import mitre_details
+
     with zipfile.ZipFile(io.BytesIO(blob)) as zf:
         members = [i for i in zf.infolist() if i.filename.lower().endswith(".xml") and "/" not in i.filename.strip("/")]
         if len(members) != 1:
@@ -324,14 +405,38 @@ def parse_cwe_zip(blob: bytes) -> tuple[list[tuple[int, str, str]], list[tuple[i
     if len(data) > MAX_CWE_XML:
         raise SyncError("CWE archive: XML too large")
     root = SafeET.fromstring(data, forbid_dtd=True, forbid_entities=True, forbid_external=True)
-    entries: list[tuple[int, str, str]] = []
+    entries: list[tuple] = []
     owasp: list[tuple[int, str, str, str]] = []
+    relations: list[tuple[int, int, str, int, str]] = []
+    examples: list[tuple[int, str]] = []
 
     def local(tag: str) -> str:
         return tag.rsplit("}", 1)[-1]
 
+    views = [el for el in root.iter() if local(el.tag) == "View" and str(el.get("ID", "")).isdigit()
+             and (el.get("Status") or "").lower() not in CWE_SKIP_VIEW_STATUS]
+    member_views = CWE_MEMBER_VIEWS | {int(el.get("ID")) for el in views}
+    implicit: dict[tuple[str, str], list[int]] = {}   # (filter kind, value) -> implicit view IDs
+    for el in views:
+        flt = next((" ".join("".join(c.itertext()).split()) for c in el if local(c.tag) == "Filter"), "")
+        for fkind, rx in CWE_FILTERS.items():
+            fm = rx.match(flt)
+            if fm:
+                implicit.setdefault((fkind, fm.group(1)), []).append(int(el.get("ID")))
     for el in root.iter():
         kind = local(el.tag)
+        if kind == "View":
+            if not str(el.get("ID", "")).isdigit():
+                continue
+            vid = int(el.get("ID"))
+            objective = next((c for c in el if local(c.tag) == "Objective"), None)
+            entries.append((vid, (el.get("Name") or "")[:300], "view", "", (el.get("Status") or "")[:20],
+                            " ".join("".join(objective.itertext()).split())[:600] if objective is not None else "", ""))
+            if vid == 1003 or vid in member_views:  # the view's top-level entries
+                for m in el.iter():
+                    if local(m.tag) == "Has_Member" and str(m.get("CWE_ID", "")).isdigit():
+                        relations.append((int(m.get("CWE_ID")), vid, "MemberOf", vid, ""))
+            continue
         if kind not in ("Weakness", "Category", "Grouping"):  # CWE 5.0 renamed Category -> Grouping
             continue
         try:
@@ -339,7 +444,35 @@ def parse_cwe_zip(blob: bytes) -> tuple[list[tuple[int, str, str]], list[tuple[i
         except ValueError:
             continue
         name = (el.get("Name") or "")[:300]
-        entries.append((cid, name, kind.lower()))
+        desc = ""
+        details = ""
+        if kind == "Weakness":
+            details, cves = mitre_details.cwe_details(el)
+            examples.extend((cid, c) for c in cves)
+            if implicit:
+                have = {("taxonomy", t.get("Taxonomy_Name") or "") for t in el.iter() if local(t.tag) == "Taxonomy_Mapping"}
+                for ap in (c for c in el if local(c.tag) == "Applicable_Platforms"):
+                    have |= {("language", x.get("Name") or "") for x in ap if local(x.tag) == "Language"}
+                    have |= {("technology", x.get("Class") or "") for x in ap if local(x.tag) == "Technology"}
+                for key in have & implicit.keys():
+                    relations.extend((cid, vid, "MemberOf", vid, "") for vid in implicit[key])
+        else:  # a category: its members in the views we keep
+            for m in el.iter():
+                if local(m.tag) == "Has_Member" and str(m.get("CWE_ID", "")).isdigit() and str(m.get("View_ID", "")).isdigit() \
+                        and int(m.get("View_ID")) in member_views:
+                    relations.append((int(m.get("CWE_ID")), cid, "MemberOf", int(m.get("View_ID")), ""))
+        for child in el:
+            tag = local(child.tag)
+            if tag in ("Description", "Summary") and not desc:
+                desc = " ".join("".join(child.itertext()).split())[:600]
+            elif tag == "Related_Weaknesses":
+                for rel in child:
+                    nature, view = rel.get("Nature", ""), CWE_VIEWS.get(rel.get("View_ID", ""))
+                    if view is None or nature not in CWE_NATURES or (view == 1003 and nature != "ChildOf"):
+                        continue
+                    if str(rel.get("CWE_ID", "")).isdigit():
+                        relations.append((cid, int(rel.get("CWE_ID")), nature, view, (rel.get("Ordinal") or "")[:20]))
+        entries.append((cid, name, kind.lower(), (el.get("Abstraction") or "")[:20], (el.get("Status") or "")[:20], desc, details))
         if kind in ("Category", "Grouping"):
             m = OWASP_RE.match(name)
             if m:
@@ -352,7 +485,7 @@ def parse_cwe_zip(blob: bytes) -> tuple[list[tuple[int, str, str]], list[tuple[i
                             continue
     if len(entries) < 50:
         raise SyncError("CWE catalog looks empty")
-    return entries, owasp
+    return entries, owasp, sorted(set(relations)), sorted(set(examples))
 
 
 def sync_cwe() -> str:
@@ -360,14 +493,20 @@ def sync_cwe() -> str:
                             timeout=120, max_bytes=40 * 1024 * 1024)
     if resp.status_code != 200:
         raise SyncError(f"CWE download HTTP {resp.status_code}")
-    entries, owasp = parse_cwe_zip(resp.content)
+    entries, owasp, relations, examples = parse_cwe_zip(resp.content)
     with get_db() as db:
         db.execute("DELETE FROM cwe_entries")
-        db.executemany("INSERT OR REPLACE INTO cwe_entries (id, name, kind) VALUES (?, ?, ?)", entries)
+        db.executemany("INSERT OR REPLACE INTO cwe_entries (id, name, kind, abstraction, status, description, details) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?)", entries)
+        db.execute("DELETE FROM cwe_examples")
+        db.executemany("INSERT OR IGNORE INTO cwe_examples (cwe_id, cve_id) VALUES (?, ?)", examples)
         db.execute("DELETE FROM cwe_owasp")
         db.executemany("INSERT OR IGNORE INTO cwe_owasp (cwe_id, edition, code, name) VALUES (?, ?, ?, ?)", owasp)
+        db.execute("DELETE FROM cwe_relations")
+        db.executemany("INSERT OR IGNORE INTO cwe_relations (cwe_id, parent_id, nature, view_id, ordinal) VALUES (?, ?, ?, ?, ?)",
+                       relations)
         set_state(db, "cwe_synced", str(now()))
-    return f"{len(entries)} CWE entries, {len(owasp)} OWASP mappings"
+    return f"{len(entries)} CWE entries, {len(owasp)} OWASP mappings, {len(relations)} relations, {len(examples)} observed examples"
 
 
 # =========================================================================== KEV
@@ -387,6 +526,9 @@ def apply_kev(doc: dict) -> tuple[int, list[str]]:
             added, due = _ts(v.get("dateAdded")), _ts(v.get("dueDate"))
             ransomware = 1 if str(v.get("knownRansomwareCampaignUse", "")).lower() == "known" else 0
             name = _text(v.get("vulnerabilityName"), 300) or None
+            action = _text(v.get("requiredAction"), 600) or None
+            notes = _text(v.get("notes"), 2000) or None
+            kev_cwes = sorted({int(m.group(1)) for c in v.get("cwes") or [] for m in [CWE_RE.match(str(c))] if m})
             if cid not in known:
                 # Placeholder until NVD enrichment (hasKev) fills in scores/CWEs/products.
                 rec = {"id": cid, "published": added, "last_modified": added, "status": "KEV",
@@ -404,8 +546,9 @@ def apply_kev(doc: dict) -> tuple[int, list[str]]:
                 missing.append(cid)
             db.execute(
                 "UPDATE cves SET kev = 1, kev_added = COALESCE(?, kev_added), kev_due = COALESCE(?, kev_due), "
-                "kev_ransomware = ?, kev_name = COALESCE(?, kev_name) WHERE id = ?",
-                (added, due, ransomware, name, cid))
+                "kev_ransomware = ?, kev_name = COALESCE(?, kev_name), kev_action = ?, kev_notes = ?, kev_cwes = ? WHERE id = ?",
+                (added, due, ransomware, name, action, notes, json.dumps(kev_cwes), cid))
+            db.executemany("INSERT OR IGNORE INTO cve_cwes (cve_id, cwe_id) VALUES (?, ?)", [(cid, c) for c in kev_cwes])
             count += 1
         set_state(db, "kev_synced", str(now()))
         set_state(db, "kev_count", str(count))
@@ -461,17 +604,36 @@ class CveSync:
                 kev_at = int(get_state(db, "kev_synced", "0") or 0)
             if force or now() - cwe_at >= CWE_INTERVAL:
                 self._set(phase="CWE catalog")
-                try:
-                    msg = sync_cwe()
-                    log.info("CWE catalog updated: %s", msg)
-                except (SyncError, netguard.FetchError, netguard.UnsafeURLError, zipfile.BadZipFile,
-                        SafeET.ParseError, ValueError) as exc:
-                    errors.append(f"CWE: {exc}")
+                with sync_runs.run("cwe") as run:
+                    try:
+                        msg = sync_cwe()
+                        run.items = int(msg.split()[0])
+                        log.info("CWE catalog updated: %s", msg)
+                    except (SyncError, netguard.FetchError, netguard.UnsafeURLError, zipfile.BadZipFile,
+                            SafeET.ParseError, ValueError) as exc:
+                        errors.append(f"CWE: {exc}")
+                        run.fail(str(exc))
             client = NvdClient()
-            self._sync_nvd(client, prefs["cve_backfill_days"], errors)
+            with sync_runs.run("nvd") as run:
+                before = len(errors)
+                run.items = self._sync_nvd(client, prefs["cve_backfill_days"], errors)
+                for e in errors[before:]:
+                    run.fail(e)
+            with get_db() as db:
+                history_due = not get_state(db, "nvd_history_done") and bool(get_state(db, "cvelist_backfill_done"))
+            if history_due and not self._stop.is_set():
+                with sync_runs.run("nvd") as run:
+                    before = len(errors)
+                    run.items = self._sync_nvd_history(client, prefs["cve_backfill_days"], errors)
+                    for e in errors[before:]:
+                        run.fail(e)
             if force or now() - kev_at >= KEV_INTERVAL:
                 self._set(phase="CISA KEV")
-                self._sync_kev(client, errors)
+                with sync_runs.run("kev") as run:
+                    run.items = self._sync_kev(client, errors)
+                    for e in errors:
+                        if e.startswith("KEV"):
+                            run.fail(e)
         except Exception as exc:  # never kill the scheduler
             log.exception("CVE sync crashed")
             errors.append(f"Unexpected error: {type(exc).__name__}")
@@ -482,18 +644,51 @@ class CveSync:
                 set_state(db, "last_finished", str(now()))
             self.progress = {"phase": "idle", "errors": errors}
 
-    def _store(self, batch: list[dict], source: str = "nvd") -> int:
+    def _store(self, batch: list[dict], source: str = "nvd", alert: bool = True) -> int:
         if not batch:
             return 0
+        from app import cve_env
+
         with get_db() as db:
             ids = upsert(db, batch, source)
             cve_classify.classify(db, ids)
-        from app import alerts  # local import: alerts -> ai -> integrations
+            cve_env.score_cves(db, ids)
+        if alert:
+            from app import alerts  # local import: alerts -> ai -> integrations
 
-        alerts.check_cves(ids)  # new high-severity / matching CVEs -> instant alerts (exactly once per rule)
+            alerts.check_cves(ids)  # new high-severity / matching CVEs -> instant alerts (exactly once per rule)
         return len(ids)
 
-    def _sync_nvd(self, client: NvdClient, backfill_days: int, errors: list[str]) -> None:
+    def _sync_nvd_history(self, client: NvdClient, backfill_days: int, errors: list[str]) -> int:
+        """Once, after the CVE List's full download: NVD's analysis (scores, CPEs, CWEs) for every older CVE, by
+        publication date in 119-day windows from 1999, resumable (``nvd_history_cursor``). Most CVEs before ~2023 have no
+        score from their publisher, only NVD's. No alerts: these are old records."""
+        with get_db() as db:
+            cursor = get_state(db, "nvd_history_cursor")
+        start = datetime.fromisoformat(cursor) if cursor else HISTORY_START
+        end = datetime.now(timezone.utc) - timedelta(days=backfill_days)
+        stored = 0
+        try:
+            for a, b in _windows(start, end):
+                if self._stop.is_set():
+                    return stored
+                self._set(phase=f"NVD history {a:%Y-%m-%d} → {b:%Y-%m-%d}")
+                for batch in client.iterate({"pubStartDate": _iso(a), "pubEndDate": _iso(b)}, self._stop,
+                                            lambda d, t: self._set(done=d, total=t), page_size=HISTORY_PAGE_SIZE):
+                    stored += self._store(batch, alert=False)
+                if self._stop.is_set():
+                    return stored
+                with get_db() as db:
+                    set_state(db, "nvd_history_cursor", b.isoformat())
+            with get_db() as db:
+                set_state(db, "nvd_history_done", str(now()))
+            log.info("NVD history read done (%d records this run)", stored)
+        except SyncError as exc:
+            errors.append(f"NVD history: {exc}")
+            log.warning("NVD history: %s (stored %d before the error)", exc, stored)
+        return stored
+
+    def _sync_nvd(self, client: NvdClient, backfill_days: int, errors: list[str]) -> int:
         end = datetime.now(timezone.utc)
         with get_db() as db:
             cursor = get_state(db, "nvd_last_mod")
@@ -522,8 +717,9 @@ class CveSync:
         except SyncError as exc:
             errors.append(str(exc))
             log.warning("NVD sync: %s (stored %d before the error)", exc, stored)
+        return stored
 
-    def _sync_kev(self, client: NvdClient, errors: list[str]) -> None:
+    def _sync_kev(self, client: NvdClient, errors: list[str]) -> int:
         doc = None
         for url in (KEV_URL, KEV_MIRROR):
             try:
@@ -532,7 +728,8 @@ class CveSync:
             except (SyncError, netguard.FetchError, netguard.UnsafeURLError, ValueError) as exc:
                 errors.append(f"KEV ({url.split('/')[2]}): {exc}")
         if doc is None:
-            return
+            return 0
+        count = 0
         try:
             count, missing = apply_kev(doc)
             errors[:] = [e for e in errors if not e.startswith("KEV")]  # mirror worked
@@ -549,6 +746,7 @@ class CveSync:
             log.info("CISA KEV: %d entries (%d new locally)", count, len(missing))
         except SyncError as exc:
             errors.append(f"KEV: {exc}")
+        return count
 
 
 cve_sync = CveSync()

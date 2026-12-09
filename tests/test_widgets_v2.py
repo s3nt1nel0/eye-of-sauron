@@ -21,9 +21,9 @@ def _load_cves():
 
     with get_db() as db:
         cve_classify.seed_builtin(db)
-    entries, owasp = cve_sync.parse_cwe_zip(cwe_zip())
+    entries, owasp, _rel, _ex = cve_sync.parse_cwe_zip(cwe_zip())
     with get_db() as db:
-        db.executemany("INSERT OR REPLACE INTO cwe_entries (id, name, kind) VALUES (?, ?, ?)", entries)
+        db.executemany("INSERT OR REPLACE INTO cwe_entries (id, name, kind) VALUES (?, ?, ?)", [e[:3] for e in entries])
         db.executemany("INSERT OR IGNORE INTO cwe_owasp VALUES (?, ?, ?, ?)", owasp)
         ids = cve_sync.upsert(db, [r for r in (cve_sync.parse_nvd(i) for i in ITEMS) if r])
         cve_classify.classify(db, ids)

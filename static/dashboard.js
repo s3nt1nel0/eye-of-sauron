@@ -32,7 +32,18 @@
     visible: false,
     cards: new Map(), // widget id -> {w, body, result, tableMode}
     resizeObs: null,
+    view: null,  // a built-in view (🔎 CVEs, ▦ ATT&CK, 🎭 Actors, 🩺 Sources: static/explorer.js, static/actors.js) instead of a dashboard
   };
+  const ALL_VIEWS = [["cves", "🔎 CVEs", "CVE explorer: search every stored CVE by ID, vendor or product, filter, and open its details"],
+    ["matrix", "▦ ATT&CK", "MITRE ATT&CK Enterprise / ICS / Mobile and ATLAS matrices, coloured by articles, groups or CVEs"],
+    ["actors", "🎭 Actors", "Threat actors: every tracked group with its activity, ATT&CK techniques, malware, targets and CVEs"],
+    ["sources", "🩺 Sources", "Data-source health: when each source last ran, how many items, and what is failing"]];
+  // 🔎 CVEs and 🎭 Actors moved to the 🔬 Research tab (static/research.js); they stay here only on a server without it.
+  const inResearch = (k) => (k === "cves" || k === "actors") && Boolean(FW.research && FW.research.available());
+  const views = () => ALL_VIEWS.filter(([k]) => !inResearch(k));
+  const hasViews = () => Boolean(FW.explorer && FW.explorer.available());
+  const validView = (v) => (views().some(([k]) => k === v) && hasViews() ? v : null);
+  st.view = null;  // restored in show() once the views' API has answered
 
   const tzOffset = () => -new Date().getTimezoneOffset();
   const root = () => $("#dashboardView");
@@ -60,12 +71,24 @@
     st.dashboards = (await guarded(() => api("GET", "/dashboards"))) || [];
   }
 
-  async function openDashboard(id) {
+  async function openDashboard(id, keepView) {
     const d = await guarded(() => api("GET", `/dashboards/${id}`));
     if (!d) return;
     st.current = d;
     FW.store.set("fw-dash-last", id);
+    if (!keepView) setViewState(null);
     render();
+  }
+
+  function setViewState(view) {
+    st.view = validView(view);
+    FW.store.set("fw-dash-view", st.view);
+  }
+
+  /** Show a built-in view (or null for the current dashboard). */
+  function showView(view) {
+    setViewState(view);
+    if (st.visible && root().childElementCount && (st.dashboards.length || st.view)) render();
   }
 
   async function saveCurrent(okMsg) {
@@ -200,10 +223,13 @@
     fill(view, );
     st.cards.clear();
 
-    const tabs = h("div", { class: "dash-tabs", role: "tablist" },
+    const viewTabs = hasViews() ? h("div", { class: "dash-views", role: "tablist", "aria-label": "Built-in views" },
+      views().map(([k, label, title]) => h("button", { type: "button", role: "tab", class: st.view === k ? "active" : "", "aria-selected": String(st.view === k),
+        title, text: label, onclick: () => showView(k) }))) : null;
+    const tabs = h("div", { class: "dash-tabs", role: "tablist", "aria-label": "Dashboards" },
       st.dashboards.map((d) => h("button", {
-        type: "button", role: "tab", class: st.current && st.current.id === d.id ? "active" : "",
-        "aria-selected": String(Boolean(st.current && st.current.id === d.id)),
+        type: "button", role: "tab", class: !st.view && st.current && st.current.id === d.id ? "active" : "",
+        "aria-selected": String(Boolean(!st.view && st.current && st.current.id === d.id)),
         onclick: () => openDashboard(d.id), text: d.name,
       })));
 
@@ -225,7 +251,17 @@
       st.current ? h("button", { type: "button", class: `btn ${st.edit ? "primary" : ""}`, text: st.edit ? "✓ Done" : "✎ Edit", onclick: () => { st.edit = !st.edit; render(); } }) : null,
       newSel);
 
-    view.append(h("div", { class: "dash-header" }, tabs, tools));
+    const pulse = h("div", { id: "dashPulse", class: "dash-pulse", "aria-label": "Since your last visit", hidden: true });
+    view.append(pulse);
+    if (hasViews()) FW.explorer.pulseInto(pulse);
+    if (st.view) {
+      view.append(h("div", { class: "dash-header" }, viewTabs, tabs));
+      const host = h("div", { class: "dash-viewhost" });
+      view.append(host);
+      FW.explorer.render(st.view, host);
+      return;
+    }
+    view.append(h("div", { class: "dash-header" }, viewTabs, tabs, tools));
     if (st.current && st.edit) tabs.querySelectorAll("button[role=tab]").forEach((b, i) => dashTabDrag(b, st.dashboards[i]));
     if (st.range && st.current) {
       view.append(h("div", { class: "dash-sync", role: "status" },
@@ -1346,6 +1382,13 @@
   // ===================================================================== lifecycle
   async function show() {
     st.visible = true;
+    if (FW.explorer) {
+      await FW.explorer.ready;
+      if (FW.research) await FW.research.ready;  // CVEs / Actors live in 🔬 Research when the server has it
+      if (st.view === null && !st.viewRestored) { st.view = validView(FW.store.get("fw-dash-view", null)); st.viewRestored = true; }
+    }
+    if (FW.explorer) FW.explorer.visit().then(() => FW.explorer.pulseInto($("#dashPulse")));
+    if (st.view && st.dashboards.length && root().childElementCount) { render(); return; }  // coming back to a built-in view
     if (st.current && st.cards.size && root().childElementCount) {  // coming back: refresh the widgets in place
       st.cards.forEach((entry) => loadWidget(entry));
       return;
@@ -1356,13 +1399,13 @@
     if (!st.current || !st.dashboards.some((d) => d.id === st.current.id)) {
       const preferred = [FW.state.settings.default_dashboard_id, Number(FW.store.get("fw-dash-last", 0))];
       const id = preferred.find((p) => p && st.dashboards.some((d) => d.id === p)) || (st.dashboards[0] || {}).id;
-      if (id) { await openDashboard(id); } else { st.current = null; render(); }
+      if (id) { await openDashboard(id, true); } else { st.current = null; render(); }
     } else {
       render();
     }
     clearInterval(st.timer);
     st.timer = setInterval(() => {
-      if (st.visible && !document.querySelector("dialog[open]") && !document.hidden) renderGrid();
+      if (st.visible && !st.view && !document.querySelector("dialog[open]") && !document.hidden) renderGrid();
     }, 5 * 60 * 1000);
   }
 
@@ -1372,7 +1415,7 @@
     closeDrawer();
   }
 
-  FW.dashboard = { show, hide, closeDrawer };
+  FW.dashboard = { show, hide, closeDrawer, view: showView };
   const view = root();
   if (view && !view.hidden) show();
 })();

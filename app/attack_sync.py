@@ -16,6 +16,8 @@ What a sync updates (one transaction for the tables, short transactions for re-f
   * The "ATT&CK: <tactic>" collections follow the Enterprise matrix and are filed from those entities
     (app/ttp_filing.py) - only when the ATT&CK collection pack is installed.
   * A change report (new / removed / updated groups and techniques) shown in Settings.
+  * attack_mitigations / attack_assets / attack_software and their links (technique <-> mitigation, technique ->
+    asset, software -> technique, group -> software) for every domain (2026-12-08; ICS assets are ICS-only).
 
 Deleting one of the two watchlists stops the sync from re-creating it.
 """
@@ -44,6 +46,9 @@ INTERVALS = {"daily": 86400, "weekly": 7 * 86400}
 GROUPS_SLUG, TECH_SLUG = "mitre-attack-groups", "mitre-attack-techniques"
 GROUP_ID = re.compile(r"^G\d{4}$")
 TECH_ID = re.compile(r"^T\d{4}(\.\d{3})?$")
+MITIGATION_ID = re.compile(r"^M\d{4}$")
+ASSET_ID = re.compile(r"^A\d{4}$")
+SOFTWARE_ID = re.compile(r"^S\d{4}$")
 TACTIC_ID = re.compile(r"^TA\d{4}$")
 MANAGED = re.compile(r"\((G\d{4}|TA\d{4}|T\d{4}(?:\.\d{3})?)\)$")
 CITATION = re.compile(r"\(Citation:[^)]*\)")
@@ -315,6 +320,25 @@ def parse_bundle(domain: str, bundle: dict, acc: dict) -> None:
     by_stix: dict[str, str] = {}
     for o in objects:
         kind = o.get("type")
+        if kind in ("course-of-action", "x-mitre-asset", "malware", "tool") and _live(o):
+            ext, url = _ext_id(o)
+            name = str(o.get("name", "")).strip()[:120]
+            desc = _clean_text(o.get("description"), 600)
+            if not name:
+                continue
+            if kind == "course-of-action" and MITIGATION_ID.match(ext):
+                acc.setdefault("mitigations", {})[(ext, domain)] = {"id": ext, "name": name, "domain": domain, "description": desc, "url": url}
+                by_stix[o["id"]] = ext
+            elif kind == "x-mitre-asset" and ASSET_ID.match(ext):
+                acc.setdefault("assets", {})[ext] = {"id": ext, "name": name, "domain": domain, "description": desc, "url": url,
+                                                     "platforms": [str(p)[:60] for p in o.get("x_mitre_platforms") or []][:20]}
+                by_stix[o["id"]] = ext
+            elif kind in ("malware", "tool") and SOFTWARE_ID.match(ext):
+                aliases = [" ".join(str(a).split())[:80] for a in o.get("x_mitre_aliases") or [] if str(a).strip() and str(a) != name][:20]
+                acc.setdefault("software", {})[(ext, domain)] = {"id": ext, "name": name, "domain": domain, "kind": kind,
+                                                                 "aliases": aliases, "description": desc, "url": url}
+                by_stix[o["id"]] = ext
+            continue
         if kind not in ("intrusion-set", "attack-pattern") or not _live(o):
             continue
         ext, url = _ext_id(o)
@@ -341,10 +365,42 @@ def parse_bundle(domain: str, bundle: dict, acc: dict) -> None:
                                       "description": _clean_text(o.get("description"), 600), "modified": o.get("modified")}
             by_stix[o["id"]] = ext
     for o in objects:
-        if o.get("type") == "relationship" and o.get("relationship_type") == "uses" and _live(o):
-            src, dst = by_stix.get(o.get("source_ref", "")), by_stix.get(o.get("target_ref", ""))
-            if src and dst and GROUP_ID.match(src) and TECH_ID.match(dst):
-                acc["uses"].add((src, dst))
+        if o.get("type") != "relationship" or not _live(o):
+            continue
+        rel = o.get("relationship_type")
+        src, dst = by_stix.get(o.get("source_ref", "")), by_stix.get(o.get("target_ref", ""))
+        if not src or not dst:
+            continue
+        if rel == "uses" and GROUP_ID.match(src) and TECH_ID.match(dst):
+            acc["uses"].add((src, dst))
+        elif rel == "uses" and GROUP_ID.match(src) and SOFTWARE_ID.match(dst):
+            acc.setdefault("group_software", set()).add((src, dst))
+        elif rel == "uses" and SOFTWARE_ID.match(src) and TECH_ID.match(dst):
+            acc.setdefault("software_techniques", set()).add((src, dst))
+        elif rel == "mitigates" and MITIGATION_ID.match(src) and TECH_ID.match(dst):
+            acc.setdefault("tech_mitigations", set()).add((dst, src, domain))
+        elif rel == "targets" and TECH_ID.match(src) and ASSET_ID.match(dst):
+            acc.setdefault("tech_assets", set()).add((src, dst))
+
+
+def store_extras(db, acc: dict) -> None:
+    """Mitigations, assets, software and their links (replaced from the new release)."""
+    for table in ("attack_mitigations", "attack_assets", "attack_software", "attack_technique_mitigations",
+                  "attack_technique_assets", "attack_software_techniques", "attack_group_software"):
+        db.execute(f"DELETE FROM {table}")  # nosec B608 - fixed table names
+    db.executemany("INSERT OR REPLACE INTO attack_mitigations (id, name, domain, description, url) VALUES (?,?,?,?,?)",
+                   [(m["id"], m["name"], m["domain"], m["description"], m["url"]) for m in acc.get("mitigations", {}).values()])
+    db.executemany("INSERT OR REPLACE INTO attack_assets (id, name, domain, description, url, platforms) VALUES (?,?,?,?,?,?)",
+                   [(a["id"], a["name"], a["domain"], a["description"], a["url"], json.dumps(a["platforms"])) for a in acc.get("assets", {}).values()])
+    db.executemany("INSERT OR REPLACE INTO attack_software (id, name, domain, kind, aliases, description, url) VALUES (?,?,?,?,?,?,?)",
+                   [(x["id"], x["name"], x["domain"], x["kind"], json.dumps(x["aliases"]), x["description"], x["url"])
+                    for x in acc.get("software", {}).values()])
+    db.executemany("INSERT OR IGNORE INTO attack_technique_mitigations (technique_id, mitigation_id, domain) VALUES (?,?,?)",
+                   sorted(acc.get("tech_mitigations", set())))
+    db.executemany("INSERT OR IGNORE INTO attack_technique_assets (technique_id, asset_id) VALUES (?,?)", sorted(acc.get("tech_assets", set())))
+    db.executemany("INSERT OR IGNORE INTO attack_software_techniques (software_id, technique_id) VALUES (?,?)",
+                   sorted(acc.get("software_techniques", set())))
+    db.executemany("INSERT OR IGNORE INTO attack_group_software (group_id, software_id) VALUES (?,?)", sorted(acc.get("group_software", set())))
 
 
 # ------------------------------------------------------------------ aliases for the watchlists
@@ -568,6 +624,7 @@ def apply(acc: dict) -> dict:
                        [(t["id"], t["name"], json.dumps(t["tactics"]), t["domain"], t["is_subtechnique"], t["url"],
                          t["description"], t["modified"]) for t in techniques.values()])
         db.executemany("INSERT OR IGNORE INTO attack_group_techniques (group_id, technique_id) VALUES (?, ?)", sorted(uses))
+        store_extras(db, acc)
         for domain in DOMAINS.values():
             if acc.get("tactics", {}).get(domain):
                 ttp_filing.store_tactics(db, domain, acc["tactics"][domain])
@@ -648,7 +705,8 @@ class AttackSync:
             with get_db() as db:
                 stored = {d: get_state(db, f"attack_version:{d}") for d in rel}
                 have = db.execute("SELECT COUNT(*) FROM attack_groups").fetchone()[0]
-            if not force and have and all(stored[d] == rel[d]["version"] for d in rel):
+                extras = db.execute("SELECT COUNT(*) FROM attack_mitigations").fetchone()[0]
+            if not force and have and extras and all(stored[d] == rel[d]["version"] for d in rel):
                 result.update(status="up to date", versions={d: r["version"] for d, r in rel.items()})
             else:
                 acc: dict = {"groups": {}, "techniques": {}, "uses": set()}
@@ -679,6 +737,10 @@ class AttackSync:
         finally:
             result["finished"] = now()
             result["seconds"] = int(time.time()) - started
+            from app import sync_runs
+
+            sync_runs.record("attack", started, result.get("status") != "error",
+                             int((result.get("report") or {}).get("techniques") or 0), result.get("error"))
             with get_db() as db:
                 set_state(db, "attack_checked_at", str(now()))
                 if result.get("status") == "updated":

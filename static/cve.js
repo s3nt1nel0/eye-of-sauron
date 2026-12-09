@@ -38,7 +38,7 @@
         opts.compact ? null : h("th", null, "Affected"), h("th", null, "Summary"))),
       h("tbody", null, items.map((c) => h("tr", { class: c.kev ? "is-kev" : "" },
         h("td", { class: "nowrap" },
-          h("button", { type: "button", class: "link-btn mono", text: c.id, title: "Details", onclick: () => openCve(c.id) }),
+          h("button", { type: "button", class: "link-btn mono", text: c.id, title: "Details", onclick: () => (FW.explorer ? FW.explorer.openCveDrawer(c.id) : openCve(c.id)) }),
           c.kev ? h("span", { class: "kev-flag", title: c.kev_ransomware ? "CISA KEV · known ransomware use" : "CISA Known Exploited Vulnerability", text: c.kev_ransomware ? " KEV☠" : " KEV" }) : null,
           !c.kev && c.exploitation === "active" ? h("span", { class: "kev-flag", title: "SSVC: actively exploited", text: " exploited" }) : null),
         h("td", { class: "nowrap" }, sevBadge(c.severity, c.score)),
@@ -111,10 +111,13 @@
     const catList = h("div");
     fill(catList, m.categories.map((c) => categoryCard(c, rerender)));
     fill(panel,
-      h("p", { class: "muted" }, "CVE data comes straight from the official sources: the ",
-        h("strong", { text: "NVD CVE API 2.0" }), " (NIST's replacement for its retired RSS/JSON feeds), the ",
-        h("strong", { text: "CISA Known Exploited Vulnerabilities" }), " catalog, and the ", h("strong", { text: "MITRE CWE" }),
-        " catalog with its official OWASP Top 10 mappings. Build CVE widgets in Dashboards (template: “CVE tracker”)."),
+      h("p", { class: "muted" }, "CVE records come from the ", h("strong", { text: "official CVE List" }),
+        " (the CVE Program's own data, updated every few minutes, with each publisher's scores and CISA's exploitation details). ",
+        h("strong", { text: "NVD" }), " adds its own analysis, ", h("strong", { text: "CISA KEV" }), " marks exploited flaws, ",
+        h("strong", { text: "FIRST EPSS" }), " estimates the chance of exploitation, ", h("strong", { text: "MITRE CWE / CAPEC" }),
+        " and expert mappings link flaws to ATT&CK techniques, and ", h("strong", { text: "CISA's ICS advisories" }),
+        " mark industrial (OT) flaws. Build CVE widgets in Dashboards (template: “CVE tracker”)."),
+      sourcesCard(),
       h("div", { class: "card" },
         h("div", { class: "card-head" }, h("strong", { text: statusLine }),
           h("div", { class: "actions" },
@@ -144,6 +147,47 @@
           h("button", { type: "button", class: "btn small primary", text: "+ New category", onclick: () => catList.prepend(categoryForm(null, rerender)) })),
         h("p", { class: "muted small", text: "A CVE joins a category when any CWE, keyword (whole word, in the description) or product pattern matches. Product patterns: vendor · vendor:product · *:product · prefix* (lowercase letters/digits, e.g. fortinet:fortios, microsoft:windows*). Changes re-classify all stored CVEs." }),
         catList));
+  }
+
+  // ===================================================================== sources (CVE List, EPSS, CAPEC, CTID, CISA advisories)
+  const SOURCE_NAMES = { cvelist: "CVE List (changes)", "cvelist-backfill": "CVE List (full download)", nvd: "NVD", kev: "CISA KEV",
+    cwe: "MITRE CWE", epss: "FIRST EPSS", capec: "MITRE CAPEC", ctid: "CTID ATT&CK mappings", attack: "MITRE ATT&CK", "advisories:CISA": "CISA advisories", d3fend: "MITRE D3FEND", ghsa: "GitHub Advisory Database" };
+  const RUNNABLE = { cvelist: "cvelist", epss: "epss", capec: "capec", ctid: "ctid", "advisories:CISA": "advisories", d3fend: "d3fend", ghsa: "ghsa" };
+  /** "Reviewed: npm 8,279 · pip 7,019 …" per advisory type, from /cves/sources ghsa_ecosystems. */
+  const ghsaEcosystems = (rows) => ["reviewed", "malware"].map((t) => {
+    const list = (rows || []).filter((r) => r.type === t).slice(0, 12);
+    return list.length ? `${t === "reviewed" ? "Reviewed" : "Malware"}: ${list.map((r) => `${r.ecosystem} ${(r.n || 0).toLocaleString()}`).join(" · ")}` : "";
+  }).filter(Boolean);
+  function sourcesCard() {
+    const box = h("div", { class: "card" }, h("p", { class: "muted small", text: "Loading sources…" }));
+    const load = async () => {
+      let st;
+      try { st = await api("GET", "/cves/sources"); } catch (err) { fill(box, h("p", { class: "error small", text: err.message })); return; }
+      const c = st.counts || {};
+      const bp = st.backfill_progress || {};
+      fill(box,
+        h("div", { class: "card-head" }, h("strong", { text: "Sources" }),
+          h("div", { class: "actions" }, h("button", { type: "button", class: "btn small", text: "↻", title: "Refresh", onclick: load }))),
+        h("div", { class: "muted small", text: `${(c.from_cve_list || 0).toLocaleString()} of ${(c.cves || 0).toLocaleString()} CVEs from the CVE List · `
+          + `${(c.with_epss || 0).toLocaleString()} with EPSS${st.epss_day ? ` (${st.epss_day})` : ""} · ${(st.advisories || 0).toLocaleString()} advisories · `
+          + `${(st.curated_attack_links || 0).toLocaleString()} expert ATT&CK links · OT ${(c.ot || 0).toLocaleString()} · IoT ${(c.iot || 0).toLocaleString()} · cloud ${(c.cloud || 0).toLocaleString()}` }),
+        st.backfilling ? h("div", { class: "muted small", text: `⏳ Full CVE List download: ${bp.phase || "working"}${bp.total ? ` (${bp.done.toLocaleString()} / ${bp.total.toLocaleString()})` : ""}` }) : null,
+        h("div", { class: "table-wrap" }, h("table", { class: "cve-table sources-table" },
+          h("thead", null, h("tr", null, ["Source", "Last run", "Result", ""].map((t) => h("th", { text: t })))),
+          h("tbody", null, (st.runs || []).map((r) => h("tr", null,
+            h("td", null, SOURCE_NAMES[r.source] || r.source,
+              r.source === "d3fend" && st.d3fend_note ? h("div", { class: "muted small", text: st.d3fend_note }) : null,
+              r.source === "ghsa" && st.ghsa_note ? h("div", { class: "muted small", text: `${st.ghsa_note} · CC-BY 4.0` }) : null,
+              r.source === "ghsa" ? ghsaEcosystems(st.ghsa_ecosystems).map((t) => h("div", { class: "muted small", text: t })) : null),
+            h("td", { text: r.finished_at ? relTime(r.finished_at) : "running…" }),
+            h("td", { class: r.ok ? "" : "error", text: r.finished_at ? (r.ok ? `✓ ${(r.items || 0).toLocaleString()} items` : `✗ ${r.error || "failed"}`) : "…",
+              title: r.recent_failures ? `${r.recent_failures} of the last 10 runs failed` : "" }),
+            h("td", null, RUNNABLE[r.source] ? h("button", { type: "button", class: "btn small", text: "Run now", onclick: async () => {
+              if (await guarded(() => api("POST", `/cves/sources/${RUNNABLE[r.source]}/run`), "Started")) setTimeout(load, 2000);
+            } }) : null)))))));
+    };
+    load();
+    return box;
   }
 
   function categoryCard(c, rerender) {

@@ -50,7 +50,7 @@ def recognize(body: RecognizeIn, _: Principal = Depends(require_write)) -> dict:
             rsshub = _rsshub_base(db)
             exists = _existing_post(db, raw)
         return {"kind": "post", "platform": plat, "label": accounts.PLATFORMS.get(plat, "Other"),
-                "needs_text": plat in social_posts.PASTE_ONLY.values(),
+                "needs_text": plat in social_posts.PASTE_ONLY.values() or (plat == "reddit" and social_posts.REDDIT_OFF),
                 "contacts": social_posts.contacts(raw, rsshub, bool(_x_token())), "exists": exists}
     with get_db() as db:
         rsshub = _rsshub_base(db)
@@ -59,8 +59,14 @@ def recognize(body: RecognizeIn, _: Principal = Depends(require_write)) -> dict:
     except accounts.AccountError as exc:
         return {"kind": "unknown", "error": str(exc)}
     kind = "community" if str(found.get("handle", "")).startswith("r/") else "account"
+    off = social_posts.REDDIT_OFF_NOTICE if _reddit_off(found) else None  # said before anything is added
     return {"kind": kind, "platform": found["platform"], "label": accounts.PLATFORMS.get(found["platform"], "Other"),
-            "handle": found.get("handle")}
+            "handle": found.get("handle"), "off": off}
+
+
+def _reddit_off(found: dict) -> bool:
+    """A subreddit / Reddit user feed, while Reddit's public feeds are switched off (social_posts.REDDIT_OFF)."""
+    return social_posts.REDDIT_OFF and found.get("platform") == "reddit" and "reddit.com/" in str(found.get("feed_url", ""))
 
 
 def _rsshub_base(db) -> str | None:
@@ -124,6 +130,8 @@ def add_account(body: AccountIn, principal: Principal = Depends(require_write)) 
         found = accounts.detect(body.input, body.platform, rsshub)
     except accounts.AccountError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+    if _reddit_off(found):  # refused before Reddit is asked: its feeds only answer "Not Found" now
+        raise HTTPException(status_code=422, detail=social_posts.REDDIT_OFF_NOTICE)
     with get_db() as db:
         folder_id = body.folder_id if body.folder_id is not None else _social_folder(db)
         if found["platform"] == "reddit" and found.get("feed_url", "").endswith("/new/.rss?limit=100"):
@@ -232,6 +240,9 @@ def _follow_info(db, profile_url: str | None, rsshub: str | None, followed: set[
         return {"url": profile_url, "possible": False, "followed": False, "reason": str(exc)}
     if found["platform"] == "other":
         return None
+    if _reddit_off(found):
+        return {"url": profile_url, "possible": False, "followed": False, "reason": social_posts.REDDIT_OFF_NOTICE,
+                "platform": "reddit"}
     followed = _followed_urls(db) if followed is None else followed
     reason = None
     if found["via"] == "x":
@@ -459,7 +470,11 @@ def posts(feed_id: int | None = Query(None, ge=1), platform: Platform | None = N
         if full:  # the reading view: Reddit posts as their own text + photos / video / gallery
             for r in rows:
                 if r["platform"] == "reddit" and reddit.is_post_url(r["url"]):
-                    r["body"], r["media"], r["thread"] = reddit.body(r["html"]), reddit.media(r["html"]), True
+                    body, media = reddit.body(r["html"]), reddit.media(r["html"])
+                    if not (body or media):  # a post saved from pasted text: no Reddit markup, shown as it is
+                        continue
+                    r["body"], r["media"], r["thread"] = body, media, True
+                    r["comments"] = not social_posts.REDDIT_OFF  # the comments come from Reddit's feeds, switched off
         return {"total": total, "items": _decorate(db, _attach_topics(db, rows))}
 
 
@@ -473,6 +488,9 @@ def post_thread(article_id: int, _: Principal = Depends(require_read)) -> dict:
         raise not_found("Post")
     if not reddit.is_post_url(row["url"]):
         raise HTTPException(status_code=422, detail="Threads can be shown for Reddit posts - open the others on their site")
+    if social_posts.REDDIT_OFF:
+        raise HTTPException(status_code=422, detail="Reddit switched off its public feeds in November 2026, so comments "
+                                                    "can't be read here any more - open the post on Reddit.")
     try:
         return reddit.thread(row["url"])
     except social_posts.PostError as exc:
@@ -524,7 +542,9 @@ def meta(_: Principal = Depends(require_read)) -> dict:
     for r in rows:
         r["keeps"] = r["retention_days"] if r["retention_days"] is not None else global_days  # the retention in force
         platforms[r["platform"]] = platforms.get(r["platform"], 0) + 1
-    return {"accounts": rows, "platforms": [{"id": k, "label": accounts.PLATFORMS.get(k, k), "icon": accounts.ICONS.get(k, "◎"),
+    paused = sum(1 for r in rows if r["platform"] == "reddit" and not r["enabled"] and "reddit.com/" in (r["url"] or ""))
+    return {"reddit_off": {"notice": social_posts.REDDIT_OFF_NOTICE, "paused": paused} if social_posts.REDDIT_OFF and paused else None,
+            "accounts": rows, "platforms": [{"id": k, "label": accounts.PLATFORMS.get(k, k), "icon": accounts.ICONS.get(k, "◎"),
                                              "accounts": n} for k, n in sorted(platforms.items())],
             "labels": accounts.PLATFORMS, "icons": accounts.ICONS}
 

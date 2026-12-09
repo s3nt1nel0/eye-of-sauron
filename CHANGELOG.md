@@ -5,6 +5,107 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.6.0] — 2026-12-10
+
+### Added
+- **☰ Tab menu.** The tabs moved from the top bar into a side menu that **☰** (far left) opens on every screen size,
+  upright or sideways. Each tab shows its icon and name; the open tab is highlighted and its name sits next to the logo
+  (click it to open the menu too). `t` opens and closes it, `↑` / `↓` move between tabs, `Esc` or a click outside closes
+  it. Arrange tabs by dragging them up or down in the menu, **Alt+Shift+↑/↓** or Settings → Arrange tabs…. Phones get a
+  one-row top bar.
+- **🔬 Research, a new tab for following the links** between CVEs, weaknesses, attack patterns, techniques, defences,
+  vendors and threat actors. 📊 Dashboards stays the summary.
+  - **🧭 Pivot** with real tabs: *Weaknesses (CWE)*, *Attack Patterns (CAPEC)*, *ATT&CK* and *Vendors*. Every row
+    shows its CVEs, **Actively Exploited (KEV)** (click the number to open the entry with only those CVEs), **CVSS v3 /
+    v4 (avg)**, EPSS ≥ 10%, Critical and **Actors** (actors exploiting at least one of its CVEs). Filters: EPSS,
+    environment (IT / OT / IoT / cloud), published date; sorts by KEV, EPSS, CVEs or name.
+  - **CWE and CAPEC like their own sites:** search by ID, name, description or alternate term (*XSS*); filter by
+    Abstraction, Status, any CWE list or view and its categories (CWE-1003, Software Development, Hardware Design,
+    Comprehensive Categorization), CAPEC Mechanisms / Domains of Attack, Likelihood Of Attack and Typical Severity.
+    **CWE Top lists**: the CWE Top 25 of every year since 2019, the older CWE/SANS lists, OWASP Top Ten 2004–2025, the
+    hardware lists, SEI CERT, CISQ, ISA/IEC 62443, the PLC Top 20 and more (49 views, as on cwe.mitre.org's External
+    Mappings), with a red *Top 25 · year* tag on weakness rows. Deprecated / Obsolete entries are listed greyed with a
+    dashed tag, so counts match MITRE's views.
+  - **☰ List | 🌳 Tree** for CWE (CWE-1000's Pillars → Class → Base → Variant) and CAPEC (Meta → Standard → Detailed),
+    each node with its CVEs including everything below it, KEV and actors.
+  - **Pages** for a weakness, attack pattern, technique and vendor: CVEs (KEV first, then EPSS) each with its own CVSS v3
+    / v4 and KEV, where it leads and what's behind it, ATT&CK groups, actors (*Exploiting them* vs *Only named alongside
+    them*), vendors. Relationships use the sources' own terms (**ChildOf**, **ParentOf**, **CanPrecede**, **PeerOf**…)
+    with a plain-language hint beside each. A second tab, **📖 Weakness details / Attack pattern details**, has the
+    sites' own sections (Common Consequences, Potential Mitigations, Detection Methods, Observed Examples linked to CVEs,
+    CWE Demonstrative Examples with code boxes, CAPEC Execution Flow by phase, Example Instances, Memberships…), packed
+    into columns.
+  - **ATT&CK** rows show their tactics with IDs and *▸ n sub-techniques*; a technique page shows its *Parent tactic*
+    (*TA0002 Execution*) and a **Sub-techniques** table that filters the page's CVE list.
+  - **🛡 D3FEND**: MITRE D3FEND's matrix of defences in its 7 tactics (272 techniques, matching d3fend.mitre.org),
+    counting the ATT&CK Enterprise, ICS or SPARTA techniques each one counters; colour by techniques, groups or one
+    actor. Defence pages list artifacts, countered techniques, groups, CVEs and actors. ATT&CK technique pages and actor
+    pages list their D3FEND countermeasures.
+  - **🔎 CVEs** and **🎭 Actors** (below) live here too; **▦ ATT&CK** is in both tabs. **← Back** and the browser's Back
+    work everywhere, and every page has its own address (`#research/cwe/79`, `#research/technique/T1190`…).
+  - Matrices have **＋ Zoom in / － Fit to screen** (remembered).
+- **🔎 CVE explorer:** search every stored CVE by ID (or its start), vendor / product (suggestions) or words. Filters:
+  severity, **🔥 Actively Exploited (KEV)**, ransomware, EPSS, environment, CWE, CAPEC, technique, category, date.
+  Columns **CVSS v3**, **CVSS v4** and **Actively Exploited (KEV)**. A CVE's page shows every source's score side by side,
+  KEV dates and required action, SSVC, EPSS with history, the CWE → CAPEC → ATT&CK chain, products, actors, advisories
+  and the articles that mention it. **Enter** on a CVE ID in the top search box opens it.
+- **🎭 Threat-actor directory:** one row per actor whatever the vendor name, with type, country, environment, MITRE ID,
+  mentions and trend, an activity chart, CVEs exploited and top weaknesses / attack patterns. Actor pages show aliases,
+  ATT&CK techniques by tactic (**▦ Show on matrix**), malware / sectors / countries named alongside, CVEs, D3FEND
+  countermeasures, most-alike groups and latest articles, videos and episodes.
+- **▦ MITRE matrices** (Enterprise, ICS, Mobile, ATLAS) laid out like MITRE's pages, coloured by articles, groups or CVEs,
+  with technique panels. **🩺 Sources** shows every data source's last run and status. **Since your last visit**: a
+  KPI strip at the top of Dashboards (new / critical CVEs, KEV additions, new articles, failing feeds).
+- **CVE chips on articles:** up to 3 chips under each title (KEV first, then highest CVSS) and a **CVEs named** row in the
+  reader; 🔥 = in CISA KEV; *exploited* when the article says so. Click a chip for the CVE's details, ↗ for cve.org.
+- **🧩 Same story from n other sources** row in the reader: each source by name and age; **✓ Mark n read**.
+- **Vulnerability data sources:**
+  - **The official CVE List** (cvelistV5) is now the source of truth: changes every 10 minutes, an hourly catch-up and a
+    one-time full read (~440,000 records), with the publisher's (CNA) text, CVSS, CWE and products plus CISA's
+    Vulnrichment (SSVC, CISA CVSS, KEV flag). **NVD** adds its analysis and score; every score keeps who gave it.
+  - **FIRST EPSS** daily, **MITRE CAPEC** weekly, **CVE → ATT&CK** links (*curated* from CTID's Mappings Explorer,
+    *derived* through CWE → CAPEC), **ATT&CK for ICS** mitigations / assets and a ready-made *ATT&CK for ICS tactics*
+    pack, **CISA CSAF advisories**, IT / OT / IoT / cloud **environment relevance**, article ↔ CVE and actor ↔ CVE links.
+  - **MITRE D3FEND** weekly, and CWE / CAPEC detail sections, relations, views and categories.
+  - **GitHub Advisory Database:** GitHub-reviewed advisories and malware advisories, as a tracker in Research (never
+    articles). It shares the 📦 Repos GitHub budget: about 40 hours for the first read without a token, minutes with the
+    optional token (Repos → ⚙ Sources), then a daily update.
+  - **Settings → CVE tracking → Sources:** each source's last run, result, progress and **Run now**.
+
+### Changed
+- **Resources: one folder system.** Repos are filed only in your Resources folders (tree, map, mind map); the 📁 Repo
+  folders view is gone. **📁** on a repo card picks its folders. On upgrade, a repo that was only in a Repos folder goes
+  into the Resources folder with the same name (created if missing) and counts as placed by you. A repo in any Resources
+  folder is kept when you remove the owner, topic or stars list it came from.
+- **Socials: Reddit switched off its public feeds** (November 2026; it now requires signing in, which the app never does
+  for you). ＋ says so before adding a subreddit or Reddit user; existing ones are paused once (their posts stay) and a
+  notice at the top of Socials explains why. Single Reddit posts are saved from the text you paste.
+
+### Fixed
+- Feeds no longer skip a round with "database is locked" right after a restart: a feed that meets a busy database tries
+  again after 5 and 15 seconds.
+- The hourly CVE List update no longer stops with "UNIQUE constraint failed: cves.id" when the NVD sync stores the same
+  new CVE at the same moment.
+- On a CVE page the Score column's header lines up with its numbers.
+
+### Docs
+- Deployment: how to open a shell on the VM / LXC that runs Docker over the same Tailscale name as the app (Tailscale SSH
+  or OpenSSH), and how to reach the Proxmox web page.
+- Security design: the new outbound sources, and why an antivirus may flag the database (advisories quote phishing / XSS
+  proof-of-concept text): a false positive; don't quarantine the database.
+
+### API and database
+- New routes (read scope unless noted): `/research/status`, `/research/pivot`, `/research/tree`, `/research/cwe/{id}`,
+  `/research/capec/{id}`, `/research/technique/{id}`, `/research/vendor/{key}/cves`, `/research/d3fend[/{key}[/cves]]`;
+  `/dash/cves`, `/dash/cves/suggest`, `/dash/cves/facets`, `/dash/cves/{id}`, `/dash/matrix`, `/dash/techniques/{id}`,
+  `/dash/sources`, `/dash/pulse`, `/dash/actors[/{id}[/techniques]]`, `POST /dash/visit[/seen]` (write); `/cves/sources`,
+  `POST /cves/sources/{job}/run`. `GET /articles` items carry `cves` / `cve_total`; `GET /articles/{id}` carries every
+  CVE and `story`.
+- New tables include `cve_scores`, `epss_history`, `article_cves`, `cve_actors`, `cwe_relations`, `capec_relations`,
+  `cwe_examples`, `capec_categories`, `capec_memberships`, `d3fend_*`, `ghsa_*`, `sync_runs`. Migrations are additive and
+  run once on start; the first full reads run in the background. The database grows by about 1 GB with the full CVE List,
+  NVD history and the GitHub advisories.
+
 ## [1.5.0] — 2026-11-30
 
 ### Added

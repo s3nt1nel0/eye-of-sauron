@@ -390,7 +390,9 @@ def attach_ttps(db, articles: list[dict]) -> None:
                 best[key]["subs"] += subs.get(tid, [])
             else:
                 best[key] = {"id": tid, "name": row["name"], "framework": key[0], "tactics": json.loads(row["tactics"]),
-                             "url": row["url"], "also": [], "subs": subs.get(tid, [])}
+                             "url": row["url"], "also": [], "subs": subs.get(tid, []), "ics_tactics": []}
+            if row["domain"] == "ics-attack":  # its ICS tactics, for the "ATT&CK for ICS: <tactic>" collections
+                best[key]["ics_tactics"] = sorted(set(best[key]["ics_tactics"]) | set(json.loads(row["tactics"])))
         a["ttps"] = sorted(best.values(), key=lambda t: (t["framework"], t["id"]))
         a["ttp_tactics"] = [{"id": t, "name": tactic_info[t]["name"], "framework": framework(t)}
                             for t in sorted(mine) if t in tactic_info]
@@ -400,10 +402,12 @@ def techniques_for(db, fw: str, tactic: str, limit: int = 40) -> list[dict]:
     """Techniques of one tactic that stored articles name, most-mentioned first (for the collection's technique strip)."""
     want = tactic.strip().lower()
     rows = db.execute("SELECT id, name, tactics, domain, url FROM attack_techniques WHERE is_subtechnique = 0 AND domain = ?",
-                      ("atlas" if fw == "atlas" else "enterprise-attack",)).fetchall()
+                      (ttp_filing.FRAMEWORKS[fw][2],)).fetchall()
     slug = SLUG if fw == "atlas" else attack_sync.TECH_SLUG
     ents = {}
-    for r in db.execute("SELECT e.id, e.name, (SELECT COUNT(*) FROM article_entities ae WHERE ae.entity_id = e.id) AS n "
+    ot_only = (" AND EXISTS (SELECT 1 FROM article_env v WHERE v.article_id = ae.article_id AND v.env = 'ot' "
+               f"AND v.score >= {int(ttp_filing.OT_RELEVANT)})") if fw == "ics" else ""
+    for r in db.execute(f"SELECT e.id, e.name, (SELECT COUNT(*) FROM article_entities ae WHERE ae.entity_id = e.id{ot_only}) AS n "  # nosec B608
                         "FROM entities e JOIN watchlists w ON w.id = e.watchlist_id WHERE w.slug = ?", (slug,)):
         m = TTP_ID.search(r["name"])
         if m:

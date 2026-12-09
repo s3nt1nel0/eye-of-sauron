@@ -21,6 +21,7 @@ import threading
 import time
 import zlib
 from dataclasses import dataclass
+from typing import BinaryIO
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
@@ -303,12 +304,17 @@ def request(
     timeout: float = 20.0,
     max_bytes: int = 10 * 1024 * 1024,
     max_redirects: int = 5,
+    sink: BinaryIO | None = None,
+    total_seconds: float | None = None,
 ) -> SafeResponse:
+    """Fetch through the SSRF policy. With ``sink`` the (decoded) body is written to that file instead of being kept in
+    memory (``content`` is then empty) - for large downloads; ``total_seconds`` replaces the overall time limit
+    (default: twice ``timeout``)."""
     if method not in {"GET", "POST"}:
         raise ValueError("Unsupported method")
     current = normalize_url(url)
     _pace(urlsplit(current).hostname or "")
-    deadline = time.monotonic() + timeout * 2
+    deadline = time.monotonic() + (total_seconds if total_seconds else timeout * 2)
 
     for _hop in range(max_redirects + 1):
         parts = urlsplit(current)
@@ -361,10 +367,17 @@ def request(
                         raw_seen += len(chunk)
                         if raw_seen > max_bytes:
                             raise FetchError("Response exceeds size limit")
-                        body.extend(decoder.feed(chunk))
+                        piece = decoder.feed(chunk)
+                        if sink is not None and resp.status_code == 200:
+                            sink.write(piece)
+                        else:
+                            body.extend(piece)
                         if time.monotonic() > deadline:
                             raise FetchError("Response took too long")
-                    body.extend(decoder.finish())
+                    if sink is not None and resp.status_code == 200:
+                        sink.write(decoder.finish())
+                    else:
+                        body.extend(decoder.finish())
                     if resp.status_code == 429:
                         _cool_down(host, resp.headers.get("retry-after"))
                     return SafeResponse(resp.status_code, resp.headers, bytes(body), current)
