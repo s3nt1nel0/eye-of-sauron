@@ -84,9 +84,9 @@ def loaded(authed):
 
     with get_db() as db:
         cve_classify.seed_builtin(db)
-    entries, owasp = cve_sync.parse_cwe_zip(cwe_zip())
+    entries, owasp, _rel, _ex = cve_sync.parse_cwe_zip(cwe_zip())
     with get_db() as db:
-        db.executemany("INSERT OR REPLACE INTO cwe_entries (id, name, kind) VALUES (?, ?, ?)", entries)
+        db.executemany("INSERT OR REPLACE INTO cwe_entries (id, name, kind) VALUES (?, ?, ?)", [e[:3] for e in entries])
         db.executemany("INSERT OR IGNORE INTO cwe_owasp VALUES (?, ?, ?, ?)", owasp)
         ids = cve_sync.upsert(db, [r for r in (cve_sync.parse_nvd(i) for i in ITEMS) if r])
         cve_classify.classify(db, ids)
@@ -112,8 +112,67 @@ def test_parse_nvd_fields():
     assert cve_sync.parse_nvd(ITEMS[-1]) is None
 
 
+def test_cwe_zip_hierarchy_abstraction_and_views():
+    extra = ""
+    xml_weak = ('<Weakness ID="5001" Name="Child" Abstraction="Variant" Status="Draft"><Description>  A   child\n weakness. </Description>'
+                '<Applicable_Platforms><Language Name="C" Prevalence="Often"/><Language Class="Not Language-Specific"/></Applicable_Platforms>'
+                '<Likelihood_Of_Exploit>High</Likelihood_Of_Exploit><Mapping_Notes><Usage>Allowed</Usage></Mapping_Notes>'
+                '<Taxonomy_Mappings><Taxonomy_Mapping Taxonomy_Name="ISA/IEC 62443"><Entry_ID>Part 4-1</Entry_ID></Taxonomy_Mapping>'
+                '<Taxonomy_Mapping Taxonomy_Name="PLOVER"/></Taxonomy_Mappings>'
+                '<Common_Consequences><Consequence><Scope>Integrity</Scope><Impact>Modify Data</Impact><Note><xhtml:p xmlns:xhtml="http://www.w3.org/1999/xhtml">'
+                'Bad   &lt;b&gt;</xhtml:p></Note></Consequence></Common_Consequences>'
+                '<Observed_Examples><Observed_Example><Reference>CVE-2024-1234</Reference><Description>x</Description></Observed_Example>'
+                '<Observed_Example><Reference>BID-12</Reference><Description>y</Description></Observed_Example></Observed_Examples>'
+                '<Related_Weaknesses><Related_Weakness Nature="ChildOf" CWE_ID="79" View_ID="1000" Ordinal="Primary"/>'
+                '<Related_Weakness Nature="ChildOf" CWE_ID="79" View_ID="1003" Ordinal="Primary"/>'
+                '<Related_Weakness Nature="ChildOf" CWE_ID="77" View_ID="1340"/>'
+                '<Related_Weakness Nature="PeerOf" CWE_ID="89" View_ID="1000"/>'
+                '<Related_Weakness Nature="PeerOf" CWE_ID="89" View_ID="1003"/>'
+                '<Related_Weakness Nature="Bogus" CWE_ID="89" View_ID="1000"/></Related_Weaknesses></Weakness>')
+    blob = cwe_zip(extra)
+    with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+        xml = zf.read("cwec_v5.0.xml").decode()
+    xml = xml.replace("</Weaknesses>", xml_weak + "</Weaknesses>").replace(
+        "</Weakness_Catalog>", '<Views><View ID="1003" Name="Simplified"><Members><Has_Member CWE_ID="79" View_ID="1003"/>'
+                               '<Has_Member CWE_ID="x" View_ID="1003"/></Members></View>'
+                               '<View ID="1430" Name="Weaknesses in the 2024 CWE Top 25 Most Dangerous Software Weaknesses"><Objective>Old list.</Objective>'
+                               '<Members><Has_Member CWE_ID="89" View_ID="1430"/></Members></View>'
+                               '<View ID="1435" Name="Weaknesses in the 2025 CWE Top 25 Most Dangerous Software Weaknesses">'
+                               '<Members><Has_Member CWE_ID="79" View_ID="1435"/></Members></View>'
+                               '<View ID="1344" Name="Weaknesses in OWASP Top Ten (2021)" Type="Graph"><Members><Has_Member CWE_ID="1347" View_ID="1344"/></Members></View>'
+                               '<View ID="604" Name="Deprecated Entries" Status="Deprecated"><Members><Has_Member CWE_ID="77" View_ID="604"/></Members></View>'
+                               '<View ID="750" Name="Weaknesses in the 2009 CWE/SANS Top 25" Status="Obsolete"><Members><Has_Member CWE_ID="77" View_ID="750"/></Members></View>'
+                               '<View ID="1424" Name="ISA/IEC 62443" Type="Implicit"><Filter>/Weakness_Catalog/Weaknesses/Weakness[./Taxonomy_Mappings/Taxonomy_Mapping/@Taxonomy_Name=&apos;ISA/IEC 62443&apos;]</Filter></View>'
+                               '<View ID="658" Name="C" Type="Implicit"><Filter>/Weakness_Catalog/Weaknesses/Weakness[./Applicable_Platforms/Language/@Name=&apos;C&apos;]</Filter></View>'
+                               '<View ID="709" Name="Named Chains" Type="Implicit"><Filter>/Weakness_Catalog/Weaknesses/Weakness[@Structure=&apos;Chain&apos;]</Filter></View>'
+                               '</Views></Weakness_Catalog>').replace(
+        "</Groupings>", '<Grouping ID="137" Name="Data Neutralization Issues" Status="Draft"><Summary>Neutralization.</Summary><Relationships>'
+                        '<Has_Member CWE_ID="79" View_ID="699"/><Has_Member CWE_ID="89" View_ID="888"/><Has_Member CWE_ID="77" View_ID="604"/>'
+                        '</Relationships></Grouping></Groupings>')
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("cwec_v5.0.xml", xml)
+    entries, _owasp, rel, examples = cve_sync.parse_cwe_zip(buf.getvalue())
+    child = next(e for e in entries if e[0] == 5001)
+    assert child[:6] == (5001, "Child", "weakness", "Variant", "Draft", "A child weakness.")
+    details = json.loads(child[6])
+    assert details["likelihood_of_exploit"] == "High" and details["mapping_usage"] == "Allowed"
+    assert details["common_consequences"] == [{"scopes": ["Integrity"], "impacts": ["Modify Data"], "likelihood": "", "note": "Bad <b>"}]
+    assert [o["reference"] for o in details["observed_examples"]] == ["CVE-2024-1234", "BID-12"] and examples == [(5001, "CVE-2024-1234")]
+    assert (1435, "Weaknesses in the 2025 CWE Top 25 Most Dangerous Software Weaknesses", "view", "", "", "", "") in entries
+    assert (137, "Data Neutralization Issues", "grouping", "", "Draft", "Neutralization.", "") in entries
+    assert sorted(rel) == [(77, 750, "MemberOf", 750, ""), (77, 1347, "MemberOf", 1344, ""), (79, 137, "MemberOf", 699, ""), (79, 1003, "MemberOf", 1003, ""),
+                           (79, 1347, "MemberOf", 1344, ""), (79, 1435, "MemberOf", 1435, ""), (89, 1347, "MemberOf", 1344, ""),
+                           (89, 1430, "MemberOf", 1430, ""), (1347, 1344, "MemberOf", 1344, ""),
+                           (5001, 79, "ChildOf", 1000, "Primary"), (5001, 79, "ChildOf", 1003, "Primary"), (5001, 89, "PeerOf", 1000, ""),
+                           (5001, 658, "MemberOf", 658, ""), (5001, 1424, "MemberOf", 1424, "")]
+    # implicit views: the taxonomy (62443) and language (C) filters are recognised; other filters (Named Chains) are not.
+    # every view gives memberships: slices (both Top 25 years) list members, graph views (OWASP 1344) through categories;
+    # a Deprecated view (604) and a view that isn't in the file (888) give none
+
+
 def test_cwe_zip_owasp_and_zip_bomb_guard():
-    entries, owasp = cve_sync.parse_cwe_zip(cwe_zip())
+    entries, owasp, _rel, _ex = cve_sync.parse_cwe_zip(cwe_zip())
     assert (89, "2021", "A03", "Injection") in owasp and (89, "2025", "A05", "Injection") in owasp
     with pytest.raises(cve_sync.SyncError):  # suspicious compression ratio
         buf = io.BytesIO()

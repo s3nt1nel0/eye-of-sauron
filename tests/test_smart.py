@@ -64,8 +64,13 @@ def test_stories_group_across_feeds_and_fold_in_the_api(authed):
     assert {m["id"] for m in members} >= {a, b} and members[0]["feed_title"] == "Feed 1"
     assert authed.get(f"/api/v1/articles/{other}/story").json() == {"items": []}
     assert authed.get("/api/v1/articles/999999/story").status_code == 404
+    # the reader gets the story's sources with the article itself
+    reader = authed.get(f"/api/v1/articles/{b}").json()
+    assert reader["story_id"] == a and {m["id"] for m in reader["story"]} >= {a, b}
+    assert authed.get(f"/api/v1/articles/{other}").json()["story"] == []
     # switching it off: nothing is attached, and a regroup clears the ids
     assert authed.patch("/api/v1/settings", json={"story_grouping": False}).status_code == 200
+    assert authed.get(f"/api/v1/articles/{b}").json()["story"] == []
     stories.rebuild()
     off = authed.get("/api/v1/articles?limit=50").json()["items"]
     assert all(x["story_id"] is None and "story_count" not in x for x in off)

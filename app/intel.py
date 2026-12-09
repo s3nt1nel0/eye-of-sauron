@@ -10,6 +10,7 @@ import json
 import sqlite3
 
 from app import atlas_sync, attack_sync, threat_actors, ttp_filing, entities
+from app.attack_path import attack_path
 from app.db import now, placeholders
 
 KIND = ("CASE WHEN COALESCE(f.kind, 'rss') = 'youtube' THEN 'videos' WHEN f.kind = 'podcast' THEN 'podcasts' "
@@ -45,6 +46,7 @@ def _mitre(db: sqlite3.Connection, slug: str | None, name: str) -> dict | None:
         return {"kind": "technique", "id": row["id"], "framework": atlas_sync.framework(row["id"]), "url": row["url"],
                 "description": row["description"], "tactics": json.loads(row["tactics"]), "parent": parent,
                 "subtechniques": [{**dict(s), "entity_id": atlas_sync.entity_for(db, s["id"])} for s in subs],
+                "path": attack_path(db, row["id"]),  # Tactic › Technique › Sub-techniques box
                 "groups": [{**dict(g), "entity_id": _group_entity(db, g["id"])} for g in groups]}
     if slug == attack_sync.GROUPS_SLUG:
         m = attack_sync.MANAGED.search(name)
@@ -150,6 +152,7 @@ def article_entities(db: sqlite3.Connection, article_id: int, limit: int = 40) -
 def matrix(db: sqlite3.Connection, fw: str, days: int) -> dict:
     """Tactics (columns, in kill-chain order) with their techniques and how many stored articles name each."""
     atlas = fw == "atlas"
+    domain = ttp_filing.FRAMEWORKS[fw][2]
     listed = ttp_filing.tactics(db, fw)  # MITRE's matrix order
     order = [t["name"] for t in listed]
     slug = atlas_sync.SLUG if atlas else attack_sync.TECH_SLUG
@@ -158,19 +161,22 @@ def matrix(db: sqlite3.Connection, fw: str, days: int) -> dict:
         m = atlas_sync.TTP_ID.search(r["name"])
         if m:
             ents[m.group(1)] = r["id"]
+    # the ICS matrix counts only articles about OT / industrial systems, like its tactic collections (app/ttp_filing.py)
+    ot_only = (" AND EXISTS (SELECT 1 FROM article_env v WHERE v.article_id = ae.article_id AND v.env = 'ot' "
+               f"AND v.score >= {int(ttp_filing.OT_RELEVANT)})") if fw == "ics" else ""
     if days:
         counted = db.execute(
             "SELECT ae.entity_id, COUNT(*) AS n FROM article_entities ae JOIN articles a ON a.id = ae.article_id "
             "JOIN entities e ON e.id = ae.entity_id JOIN watchlists w ON w.id = e.watchlist_id "
-            "WHERE w.slug = ? AND a.sort_ts >= ? GROUP BY ae.entity_id", (slug, now() - days * 86400))
+            f"WHERE w.slug = ? AND a.sort_ts >= ?{ot_only} GROUP BY ae.entity_id", (slug, now() - days * 86400))  # nosec B608 - fixed text
     else:
         counted = db.execute(
             "SELECT ae.entity_id, COUNT(*) AS n FROM article_entities ae JOIN entities e ON e.id = ae.entity_id "
-            "JOIN watchlists w ON w.id = e.watchlist_id WHERE w.slug = ? GROUP BY ae.entity_id", (slug,))
+            f"JOIN watchlists w ON w.id = e.watchlist_id WHERE w.slug = ?{ot_only} GROUP BY ae.entity_id", (slug,))  # nosec B608 - fixed text
     counts = {r["entity_id"]: r["n"] for r in counted}
     columns: dict[str, dict[str, dict]] = {t.lower(): {} for t in order}
     rows = db.execute("SELECT id, name, tactics, domain, url FROM attack_techniques WHERE is_subtechnique = 0 AND domain = ?",
-                      ("atlas" if atlas else "enterprise-attack",)).fetchall()  # the Enterprise matrix, as on attack.mitre.org
+                      (domain,)).fetchall()  # one matrix (Enterprise / ICS / ATLAS), as on MITRE's sites
     for r in sorted(rows, key=lambda r: (atlas_sync.DOMAIN_ORDER.get(r["domain"], 3), r["id"])):
         n = counts.get(ents.get(r["id"], -1), 0)
         for tactic in json.loads(r["tactics"]):
@@ -188,6 +194,6 @@ def matrix(db: sqlite3.Connection, fw: str, days: int) -> dict:
         techs = sorted(columns[t["name"].lower()].values(), key=lambda x: (-x["n"], x["id"]))
         tactics.append({"id": t["id"], "name": t["name"], "url": t["url"], "total": sum(x["n"] for x in techs), "techniques": techs})
     version = db.execute("SELECT value FROM sync_state WHERE key = ?",
-                         ("atlas_version" if atlas else "attack_version:enterprise-attack",)).fetchone()
+                         ("atlas_version" if atlas else f"attack_version:{domain}",)).fetchone()
     return {"framework": fw, "days": days, "version": version[0] if version else None,
             "max": max([x["n"] for t in tactics for x in t["techniques"]] or [0]), "tactics": tactics}

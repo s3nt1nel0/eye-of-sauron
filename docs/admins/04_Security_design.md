@@ -410,6 +410,26 @@ This is a self-hosted personal project; open an issue or contact the maintainer 
   text and length-capped. The daily AI request limit applies.
 
 
+## 1.6.0: vulnerability intelligence, 🔬 Research, tab menu
+- **New read-only outbound sources**, all fetched through `netguard` with size and time caps:
+  the CVE Program's cvelistV5 (`github.com` releases, `raw.githubusercontent.com`), FIRST EPSS
+  (`epss.empiricalsecurity.com`), MITRE CAPEC (`capec.mitre.org`), MITRE D3FEND (`d3fend.mitre.org`, the mappings CSV is
+  streamed to a temporary file), the CTID Mappings Explorer and CISA CSAF advisories (`raw.githubusercontent.com`), and
+  the GitHub Advisory Database (`api.github.com`, reviewed + malware advisories). The GitHub sync shares the 📦 Repos
+  request budget and stops while 20 or fewer requests are left (200 with the optional token) so Repos keeps headroom.
+- **Trackers never create articles.** CVE List, EPSS, CAPEC, D3FEND, CISA advisories and GitHub advisories write only
+  their own tables, sync state and `sync_runs`; tests check the article count doesn't change.
+- **Untrusted text from these catalogs** (advisory descriptions, CWE / CAPEC examples, code boxes) is stored as plain
+  text, length-capped, and rendered with `textContent` only; the CSP blocks inline script. Some advisories quote
+  phishing or XSS proof-of-concept text on purpose, so an antivirus may flag the database or its `-wal` file: that is a
+  false positive. Don't quarantine the database (that can corrupt it); exclude the data folder if needed.
+- **New routes** (`/research/*`, `/dash/*`, `/cves/sources*`) are read scope, except `POST /dash/visit*` and
+  `POST /cves/sources/{job}/run` (write scope / admin, CSRF, rate-limited). Filters are whitelisted and all SQL uses bound
+  parameters; in-memory indexes are rebuilt in the background.
+- **Reddit:** subreddits and Reddit users can't be followed any more (Reddit switched off its public feeds and the app
+  never signs in for you); existing ones are paused once, and Reddit is not asked again.
+- **☰ tab menu:** front end only; the closed menu is `inert`.
+
 ## 1.5.0: Resources repo links, Sort again, MCP collection
 - **Pasted GitHub repo links** only queue a `repo_sources` row (owner/repo validated by `github.parse_input`, capped at `github.MAX_SOURCES`); the existing Repos background sync makes the GitHub request. No new outbound hosts.
 - **New write endpoints** (`PATCH /resources/repo-meta/{repo_id}`, `POST /resources/reclassify`, `POST /resources/reclassify/undo`) need the write scope + CSRF and are rate-limited; the sort and its undo are audit-logged. Notes and summaries are stored as plain text and rendered with `textContent`.

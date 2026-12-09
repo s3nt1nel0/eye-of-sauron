@@ -495,3 +495,59 @@ mark.hl { background: color-mix(in srgb, #facc15 45%, transparent); color: inher
   .lib-group-badge { min-height: 32px; }
   .studio-tabs { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 }
+
+/* Settings → CVE tracking → Sources (2026-12-08) */
+.sources-table { width: 100%; border-collapse: collapse; font-size: .9em; }
+.sources-table th, .sources-table td { padding: 4px 8px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+.sources-table td.error { overflow-wrap: anywhere; max-width: 28ch; }
+@media (max-width: 600px) { .sources-table th:nth-child(2), .sources-table td:nth-child(2) { display: none; } }
+
+/* CVE chips: the CVEs an article names (list: up to 3; reader: all, with the cve.org record) */
+.cve-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; align-items: center; min-width: 0; }
+.cve-row.reader { margin: 8px 0 4px; }
+.cve-row .ttp-label { font-size: .72em; color: var(--muted); margin-right: 2px; }
+.chip.cve-chip { font: inherit; font-size: .72em; border-radius: 5px; cursor: pointer; --chip: #64748b; max-width: 100%; flex-wrap: wrap; }
+.chip.cve-chip code { background: none; padding: 0; font-size: .95em; white-space: nowrap; }
+.chip.cve-chip:hover, .chip.cve-chip:focus-visible { background: color-mix(in srgb, var(--chip) 34%, transparent); }
+.chip.cve-critical { --chip: #d03b3b; }
+.chip.cve-high { --chip: #c45a2c; }
+.chip.cve-medium { --chip: #a77400; }
+.chip.cve-low { --chip: #0a7d0a; }
+.chip.cve-chip .cve-flag { font-size: .9em; }
+.chip.cve-chip .cve-sev { color: var(--muted); white-space: nowrap; }
+.chip.cve-chip .cve-attack { font-weight: 600; color: #d03b3b; white-space: nowrap; }
+.chip.cve-more { --chip: #64748b; border-style: dashed; border-radius: 5px; }
+.cve-pair { display: inline-flex; gap: 2px; max-width: 100%; }
+a.chip.cve-link { text-decoration: none; --chip: #64748b; border-radius: 5px; }
+
+/* ===== Tab menu (2026-12-09): the tabs sit in a side menu that ☰ opens on every screen size ===== */
+.nav-toggle { display: inline-grid; place-items: center; }
+.app.nav-open .nav-toggle { background: var(--selected); color: var(--accent); }
+.nav-current { flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 5px 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); color: var(--accent); font-weight: 600; font-size: .9em; cursor: pointer; }
+.nav-current:hover { background: var(--hover); }
+.nav-current:empty { display: none; }
+.app-nav { position: fixed; top: var(--top-h, 54px); bottom: 0; left: 0; z-index: 60; width: min(260px, 82vw); overflow-y: auto; overscroll-behavior: contain;
+  padding: 12px 10px; background: var(--panel); border-right: 1px solid var(--border); box-shadow: var(--shadow);
+  transform: translateX(-105%); visibility: hidden; transition: transform .18s ease, visibility 0s linear .18s; }
+.app.nav-open .app-nav { transform: none; visibility: visible; transition: transform .18s ease; }
+.app-nav-scrim { position: fixed; inset: var(--top-h, 54px) 0 0 0; z-index: 59; background: rgba(0, 0, 0, .35); }
+@media (prefers-reduced-motion: reduce) { .app-nav, .app.nav-open .app-nav { transition: none; } }
+/* the tabs as a column: icon + name, the open one marked like a selected row */
+.app-nav .mode-switch { display: flex; flex-direction: column; gap: 4px; margin: 0; border: 0; border-radius: 0; overflow: visible; }
+.app-nav .mode-switch button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 42px; padding: 9px 12px; text-align: left;
+  border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--text); font-size: .95em; font-weight: 500; }
+.app-nav .mode-switch button + button { border-left: 1px solid transparent; }
+.app-nav .mode-switch button span { display: inline; }
+.app-nav .mode-switch button:hover { background: var(--hover); }
+.app-nav .mode-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.app-nav .mode-switch button[aria-pressed="true"] { background: var(--selected); border-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--accent); font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--accent); }
+/* phones: the open tab's name shrinks to its icon so the search box keeps its room */
+@media (max-width: 560px) {
+  .nav-current { padding: 5px 9px; font-size: 1em; }
+  .nav-current .nc-name { display: none; }
+  /* one row: ☰, sidebar, logo, open tab, search, ⟳ ⚙ (the tabs no longer need a second row) */
+  .topbar { column-gap: 6px; }
+  .topbar .search { flex-basis: 60px; }
+}

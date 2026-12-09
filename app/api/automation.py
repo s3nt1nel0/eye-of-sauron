@@ -354,7 +354,7 @@ def install_packs(body: PackInstallIn, principal: Principal = Depends(require_wr
             ids, created = _install_pack(db, collection_packs.PACK_BY_SLUG[slug])
             rule_ids += ids
             tags += created
-    if {"attack", "atlas"} & set(slugs):  # these are filed from the techniques articles name, not by keyword rules
+    if {"attack", "atlas", "attack-ics"} & set(slugs):  # these are filed from the techniques articles name, not by keyword rules
         from app import ttp_filing
 
         ttp_filing.refile_all()
@@ -385,8 +385,8 @@ def remove_packs(body: PackInstallIn, principal: Principal = Depends(require_wri
                 pattern = base.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + " #%"
                 rules += db.execute("DELETE FROM rules WHERE name = ? OR name LIKE ? ESCAPE '\\'", (base, pattern)).rowcount
                 tags += db.execute("DELETE FROM tags WHERE name = ?", (coll["name"],)).rowcount
-            if slug in ("attack", "atlas"):  # the collections follow MITRE's matrix: remove them by their prefix
-                prefix = "ATT&CK: " if slug == "attack" else "ATLAS: "
+            if slug in ("attack", "atlas", "attack-ics"):  # the collections follow MITRE's matrix: remove them by their prefix
+                prefix = {"attack": "ATT&CK: ", "atlas": "ATLAS: ", "attack-ics": "ATT&CK for ICS: "}[slug]
                 tags += db.execute("DELETE FROM tags WHERE name LIKE ?", (prefix + "%",)).rowcount
     audit("collection_packs_removed", principal, packs=",".join(body.slugs), rules=rules, collections=tags)
     return {"collections_removed": tags, "rules_removed": rules}

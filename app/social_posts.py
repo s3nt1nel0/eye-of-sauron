@@ -37,6 +37,13 @@ BSKY_POST = re.compile(r"^/profile/([A-Za-z0-9.:-]{3,253})/post/([a-z0-9]{5,20})
 MASTO_STATUS = re.compile(r"^/@([A-Za-z0-9_]{1,30})(?:@[a-z0-9.-]+)?/(\d{5,25})$")
 THREADS_POST = re.compile(r"^/@([A-Za-z0-9._]{1,40})/post/([A-Za-z0-9_-]{5,40})")
 TIKTOK_VIDEO = re.compile(r"^/@([A-Za-z0-9._]{1,40})/video/(\d{5,25})")
+# Reddit switched off its public RSS feeds (and refuses its .json pages) to apps that aren't signed in, from
+# 13-17 Nov 2026. The app never signs in for you, so subreddits / Reddit users can't be followed and single Reddit
+# posts are saved from the text you paste. Set to False if Reddit ever opens its public feeds again.
+REDDIT_OFF = True
+REDDIT_OFF_NOTICE = ("Reddit switched off its public feeds in November 2026: it now wants a sign-in (or an API app it "
+                     "has approved), and the app never signs in for you. So subreddits and Reddit users can't be followed "
+                     "any more. Posts already saved stay here.")
 PASTE_ONLY = {"linkedin.com": "linkedin", "instagram.com": "instagram", "facebook.com": "facebook", "fb.com": "facebook"}
 SAVED_FEED_PREFIX = "https://eye-of-sauron.invalid/saved-posts/"  # the per-platform "Saved … posts" lists (never fetched)
 # The platform's own domains: a profile link or picture from a post is only kept when it points at one of these.
@@ -384,7 +391,7 @@ def contacts(url: str, rsshub: str | None = None, x_token: bool = False) -> list
     return {
         "x": (["api.x.com (official X API)"] if x_token else []) + ["publish.twitter.com (X's public embed)"]
              + ([f"{bridge} (only if the embed shortens the post)"] if rsshub else []),
-        "reddit": ["www.reddit.com"], "bluesky": ["public.api.bsky.app (Bluesky's public API)"],
+        "reddit": [] if REDDIT_OFF else ["www.reddit.com"], "bluesky": ["public.api.bsky.app (Bluesky's public API)"],
         "mastodon": [f"{host} (the post's server)"], "tiktok": ["www.tiktok.com (TikTok's public embed)"],
         "threads": [bridge] if rsshub else [],
     }.get(plat, [f"{host} (its public link preview)"])
@@ -483,7 +490,7 @@ def fetch(url: str, pasted: str | None = None, rsshub: str | None = None, x_toke
                         _x_bridge(out, rsshub, out["handle"][1:], m.group(2))
                     except PostError:
                         pass  # bridge down / no X login on it: stays marked as shortened
-        elif plat == "reddit" and REDDIT_POST.match(path):
+        elif plat == "reddit" and REDDIT_POST.match(path) and not REDDIT_OFF:
             try:
                 data = _get_json(link.rstrip("/") + "/.json?raw_json=1")
                 post = data[0]["data"]["children"][0]["data"] if isinstance(data, list) else {}
@@ -576,6 +583,9 @@ def fetch(url: str, pasted: str | None = None, rsshub: str | None = None, x_toke
     if pasted:  # your copy of the post wins (and is the only way to get all of some LinkedIn / Instagram / Facebook posts)
         out["text"], out["html"], out["truncated"], out["source"] = pasted, "", False, "pasted"
     if not out["text"].strip() and not out["title"]:
+        if plat == "reddit" and REDDIT_OFF:
+            raise PostError("Reddit stopped letting apps read posts without signing in (November 2026), and the app never "
+                            "signs in for you. Copy the post's text into the box below the link and add it again.")
         names = {"linkedin": "LinkedIn", "instagram": "Instagram", "facebook": "Facebook", "threads": "Threads", "other": "This site"}
         raise PostError(f"{names.get(plat, 'This site')} doesn't let apps read this post without logging in, and the app never "
                         "gets around that. Copy the post's text into the box below the link and add it again.")

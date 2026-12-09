@@ -593,9 +593,11 @@ def store_repo(db, repo: dict[str, Any]) -> int:
 
 
 def drop_orphans(db) -> int:
-    """Repos no source lists any more go, except the ones you ★ starred or put in a 📁 folder."""
+    """Repos no source lists any more go, except the ones you ★ starred or put in a 📁 folder (a Resources folder, or
+    an old Repos folder from before they were merged)."""
     return db.execute("DELETE FROM repos WHERE starred = 0 AND id NOT IN (SELECT repo_id FROM repo_source_links) "
-                      "AND id NOT IN (SELECT repo_id FROM repo_folder_items)").rowcount
+                      "AND id NOT IN (SELECT repo_id FROM repo_folder_items) "
+                      "AND NOT EXISTS (SELECT 1 FROM resource_folder_repos x WHERE x.full_name = repos.full_name)").rowcount
 
 
 def file_into_folder(db, source_id: int, repo_ids: list[int]) -> None:

@@ -23,15 +23,16 @@ It runs on your own computer or server ("self-hosted"), so your data stays with 
 
 ---
 
-## The eight screens
+## The nine screens
 
-Use the buttons at the top to switch between them (on a phone, swipe the tab bar sideways; press **Ctrl+K** / **⌘K**
-anywhere to jump straight to a saved site):
+Press **☰** at the top left (or the key `t`) to open the tab menu and pick one; the open tab's name sits next to the logo.
+Press **Ctrl+K** / **⌘K** anywhere to jump straight to a saved site:
 
 | Screen | What it's for |
 |---|---|
 | 📰 **Articles** | Reading articles, like an email inbox for news. Includes the 🎭 Threat actors filter. |
 | 📊 **Dashboards** | Charts and numbers: what's trending, which threats are active, CVE tracking, MITRE ATT&CK / ATLAS matrices. |
+| 🔬 **Research** | Follow the links between CVEs, weaknesses (CWE), attack patterns (CAPEC), ATT&CK techniques, D3FEND defences, vendors and threat actors, with KEV, EPSS and CVSS. |
 | 📺 **Videos** | YouTube channels and saved videos as a library, split into categories by topic; videos play inside the app. |
 | 📦 **Repos** | GitHub (and GitLab) projects you follow, plus gists, GitHub Docs pages and websites, in your own folders. Lives inside 🔗 Resources (📦 Repos). |
 | 🔗 **Resources** | Your bookmarks: websites, training platforms, labs, cheat sheets and tools, sorted into topics, with a ★ Launchpad. |
@@ -131,6 +132,7 @@ Eye of Sauron only *reads* the mailbox: it never marks emails as read, moves or 
 | `o` | open the original |
 | `/` | search |
 | `d` | switch between Reader and Dashboards |
+| `t` | open / close the tab menu (☰) |
 
 ---
 
@@ -175,13 +177,98 @@ Grouped collections, such as *ATT&CK: …*, appear under one heading in the side
   - **Filters:** choose **All must match** (narrow) or **Any can match** (broad, a partial match is enough). Boxes such as *Mentions…* and *In collections…* also let you pick *any of these* or *all of these*.
   - **Size:** drag a widget's right edge or bottom edge. It takes exactly the size you drag to, and keeps it when you let go. The *Width* menu in the editor has quick presets too.
 
-**CVE tracking** downloads official vulnerability data (from NIST and CISA's "actively exploited" list) and lets you:
+**CVE tracking** downloads official vulnerability data and lets you:
 - see how many new CVEs there are, and how severe;
 - filter by **device type**, such as edge devices (firewalls and VPNs);
 - filter by **weakness type**, such as remote code execution, the OWASP Top 10, AI, or **MCP** (the protocol AI agents use to reach tools);
 - see which vulnerabilities are **actively exploited**.
 
-Turn it on in **Settings → CVE tracking**.
+**Where the data comes from**
+- **The official CVE List** (the CVE Program's own records): new CVEs show up within minutes, already with the score the
+  publisher gave. The app also holds every older CVE (about 440,000).
+- **NVD** (NIST) adds its own analysis and score. It can lag days behind, which is why a CVE can say "Received" there.
+- **CISA** adds whether a flaw is exploited (KEV), how automatable it is, and its industrial (ICS) advisories.
+- **EPSS** (FIRST) gives the chance a CVE is exploited in the next 30 days, updated daily.
+- **CWE / CAPEC / ATT&CK** link a flaw to the weakness behind it, how it's attacked and the attacker technique. Links
+  from experts say *curated*; links worked out through the weakness say *derived*.
+- Each CVE also gets an **environment**: IT, OT/industrial, IoT or cloud.
+
+Turn it on in **Settings → CVE tracking**. Its **Sources** box shows when each source last ran, whether it worked, and
+has a **Run now** button.
+
+### Research: following the links (🔬 Research)
+- **🔬 Research** is a tab of its own for digging in. **📊 Dashboards** stays the summary.
+- **🧭 Pivot** lists **weaknesses** (CWE: the kind of flaw), **attack patterns** (CAPEC: how it's attacked), **ATT&CK techniques** or **vendors**. For each one you see how many CVEs it has, how many are **in CISA KEV** (known to be exploited), how many have a high chance of exploitation (**EPSS ≥ 10%**) and how many are critical.
+- **Filters:** EPSS, environment (IT, OT, IoT, cloud) and when the CVE was published.
+- **Columns:** CVEs, **Actively Exploited (KEV)**, **CVSS v3 (avg)** and **CVSS v4 (avg)** (the average severity score of its CVEs in each CVSS version; red 9+, orange 7+, yellow 4+), EPSS ≥ 10%, Critical and Actors. Each CVE on a page shows its own CVSS v3 and v4 score.
+- **Known-exploited CVEs:** click a number in the **Actively Exploited (KEV)** column. The entry opens with only its actively exploited (KEV) CVEs listed. On the page, click the KEV box (or *Only actively exploited (KEV)* above the list) to switch between those and all its CVEs.
+- **Where a technique sits:** every technique page shows its **Parent tactic** with its ID (for example *TA0002 Execution*) and, for a sub-technique, the technique it belongs to.
+- **A sub-technique's CVEs:** on a technique page, click a row in **Sub-techniques** to list only its CVEs (its KEV number: only its actively exploited ones). Click it again, or **✕ Back to all of …**, to go back; **↗** opens its own page.
+- **Deprecated weaknesses** are listed too, greyed with a dashed *Deprecated* tag, so the counts match cwe.mitre.org (Software Development: 405). MITRE keeps them only so old references work.
+- **Why do CWEs, CAPECs and techniques have KEV, CVSS and EPSS numbers?** MITRE doesn't score them. The app adds them up from the CVEs mapped to each one: *Actively Exploited (KEV)* = how many of its CVEs are in CISA's KEV, *CVSS v3 / v4 (avg)* = their average score, *EPSS ≥ 10%* and *Critical* = how many have a high EPSS or a Critical score. CAPEC's own *Likelihood Of Attack* and *Typical Severity* come from MITRE and show under *Leads to*.
+- **Matrix text too small?** Click **＋ Zoom in** on the ▦ ATT&CK or 🛡 D3FEND toolbar: the text gets 44% bigger and the matrix scrolls sideways if it no longer fits. **－ Fit to screen** goes back. Your choice is remembered.
+- **🔎 CVEs tab filter:** **🔥 Actively Exploited (KEV)** shows only CVEs in CISA's Known Exploited Vulnerabilities catalog (with **☠ Ransomware** for those CISA ties to ransomware).
+- **🔎 CVEs tab columns:** CVE, **CVSS v3**, **CVSS v4** (a dash when the CVE has no score in that version), **Actively Exploited (KEV)** (empty when it isn't in CISA's catalog), EPSS, Published and what it affects.
+- **Click a row** for its page:
+  - its CVEs, known-exploited first, then by chance of exploitation;
+  - where it leads (weakness → attack pattern → technique) and what's behind it;
+  - the threat groups and actors involved, and the vendors with the most of these CVEs.
+  - The trail at the top (Weaknesses (CWE) › CWE-502 › CAPEC-586) shows the path you took; click any step.
+- **Going back:** the **← Back** button (left of 🧭 Pivot) and your browser's Back button retrace your steps, also
+  between actor pages and lists. Each page has its own address, so you can bookmark or share it.
+- **Tabs:** *Weaknesses (CWE)*, *Attack Patterns (CAPEC)*, *ATT&CK* and *Vendors* sit under 🧭 Pivot.
+- **ATT&CK:** each technique shows its *Tactic* (the attacker's goal, such as Execution). Click **▸ 13 sub-techniques** to see its more specific forms under it, each with its CVEs. A sub-technique says which technique it belongs to, and a technique's page lists its sub-techniques.
+- **Top lists:** a red **Top 25 · 2025** tag marks weaknesses in the newest CWE Top 25 (a grey tag = only in an earlier year). In *Any list or view*, pick a **Top list** (CWE Top 25, OWASP Top Ten…) or one of CWE's views to see only its weaknesses.
+- **☰ List or 🌳 Tree** (weaknesses and attack patterns): the tree is the catalogue's own family tree. Weaknesses start at CWE's 10 *Pillars* (the most general) and go down through *Class*, *Base* and *Variant*. Attack patterns go from *Meta* to *Standard* to *Detailed*. Click **▸** to open a level and the name to open its page. Each line shows its CVEs (including everything below it), how many are in CISA KEV and how many threat actors exploit them.
+- **Search and filter like the CWE and CAPEC websites:** type an ID (`79` or `CWE-79`), a name, words from the description or another name for it (like *XSS*). Filter by **Abstraction** (how general it is), **Status**, a CWE **list or view** and its **Category** (CWE-1003 = the short list NVD uses to label CVEs; the *CWE Top 25*; *Software Development*; *Hardware Design*; *Comprehensive Categorization*), and for attack patterns **Mechanisms of Attack**, **Domains of Attack**, **Likelihood Of Attack** and **Typical Severity**. **Include weaknesses without CVEs** shows the whole catalogue, not only the ones with CVEs.
+- **The full write-up:** a weakness or attack-pattern page has a second tab, **📖 Weakness details** / **📖 Attack pattern details**, with the website's own sections: what can happen (*Common Consequences*), how to prevent it (*Potential Mitigations*), how to spot it (*Detection Methods*), real cases (*Observed Examples*; click a CVE to open it), the attacker's steps (*Execution Flow*) and more. The text keeps MITRE's layout (paragraphs, code boxes with their lines, lists), and weaknesses include CWE's *Demonstrative Examples* (sample bad and fixed code). *Memberships* shows the lists it belongs to, such as the CWE Top 25; click one for that list.
+- **🛡 D3FEND (defences):** MITRE D3FEND's matrix of defences, in its 7 columns (*Model*, *Harden*, *Detect*, *Isolate*, *Deceive*, *Evict*, *Restore*). Each defence shows how many attack techniques it counters. Choose which attacks to count (*ATT&CK Enterprise*, *ICS*, *SPARTA* for space systems…) and what the colour means. Click a defence for what it protects, the attack techniques it counters, the threat groups using those, and the CVEs and actors behind them. On a phone, the buttons at the top jump to a column.
+- **Which defences help?** An ATT&CK technique's page lists the D3FEND defences that counter it. A threat actor's page lists the ones for its techniques; **🛡 Show on the D3FEND matrix** colours the matrix by that actor.
+- **Threat actors on every row:** the **Actors** column counts the actors that exploit at least one of its CVEs. On a page, **Exploiting them** lists those actors; **Only named alongside them** lists actors that were just mentioned in the same articles (a lead, not proof). The numbers match everywhere.
+- **Words from the sources:** weakness and attack-pattern pages use CWE's and CAPEC's own terms. **ChildOf** = its
+  parent (a more general entry), **ParentOf** = its children (more specific ones), **CanPrecede** = it can lead to
+  that one, **PeerOf** = a similar entry. A short explanation sits next to each.
+- **Curated or derived?** *Curated* links were mapped by people (CTID, CISA). *Derived* links are worked out through the weakness, so treat them as likely, not certain.
+- **🔎 CVEs** and **🎭 Actors** now live in this tab. **▦ ATT&CK** is in both.
+
+### Finding a CVE (🔎 CVEs)
+- In **🔬 Research**, click **🔎 CVEs**.
+- **Search** by CVE ID (all of it, or the start, like `CVE-2026-14`), a **vendor or product** (pick from the suggestions), or words from the description.
+- **Filters:** severity, *Actively Exploited (KEV)*, *Ransomware*, chance of exploitation (EPSS), environment (IT, OT, IoT, cloud), weakness (CWE), attack pattern (CAPEC), ATT&CK technique, category and date. On a phone they sit behind **☰ Filters**.
+- **Click a CVE** for its page: every source's score side by side, whether it's exploited, the weakness → attack pattern → technique chain, the affected products (click one to see all its CVEs) and the **articles that mention it**.
+- **Shortcut:** type a CVE ID in the top search box and press **Enter**.
+- Some parts say **"No data yet"** (EPSS, environment, CAPEC, advisories…). They fill in by themselves as the first downloads finish (the first full read takes a while).
+
+### MITRE matrices (▦ ATT&CK)
+- Pick **Enterprise**, **ICS**, **Mobile** or **ATLAS**. The layout matches MITRE's own site.
+- **Colour by:** articles that name a technique, threat groups that use it, or CVEs linked to it.
+- Tick **Sub-techniques** to see them under each technique, or **Hide empty** to see only what's coloured.
+- Click a technique for its details: what it is, who uses it, recent articles, linked CVEs, software and mitigations.
+
+### Threat actors (🎭 Actors)
+- In **🔬 Research**, click **🎭 Actors**. Each group is listed once, even when security companies give it different names.
+- Each row shows how often it was in the news in the period, whether that's **rising (▲) or falling (▼)** compared with the period before, a small chart, when it was last mentioned and how many attack techniques MITRE lists for it.
+- **CVEs, weaknesses and attack patterns:** each actor also shows how many CVEs it exploits (and how many are in CISA KEV), its 3 most common **weaknesses (CWE)** and **attack patterns (CAPEC)**. Sort by **Most CVEs exploited** to see the busiest ones first.
+- **Search** any of its names (Fancy Bear, VOLTZITE, Scattered Spider…). **Filters:** IT, OT / ICS, Mobile or AI; country; type (state-linked, eCrime, hacktivist); who lists it; only groups MITRE documents. **Sort** by most mentioned, rising fastest, most recent, most techniques or name.
+- **Click an actor** for its page:
+  - its other names and MITRE's description;
+  - an activity chart;
+  - its **attack techniques**, grouped by stage of the attack. **▦ Show on matrix** outlines them on the ATT&CK matrix;
+  - the **malware**, **sectors** and **countries** named in the same articles. That's a lead to check, not proof;
+  - the **CVEs** it exploits, and the CVEs named in its articles;
+  - the **weaknesses (CWE)** behind those CVEs and the **attack patterns (CAPEC)** they lead to. Click one to open it in 🔬 Research;
+  - related actors, and the groups whose techniques are **most alike**;
+  - its latest articles, videos and podcast episodes. **📰 Its articles** opens them all in the Reader.
+
+### Is everything up to date? (🩺 Sources)
+- Shows when each data source last ran, how many items it holds, and whether it's **OK**, **late** or **failing**.
+- Lists the feeds with errors, with a button to the feed troubleshooter.
+
+### What's new since your last visit
+- The strip at the top of Dashboards shows new CVEs, critical CVEs, KEV additions, new articles and failing feeds, each with **+N new** since your last visit.
+- Click a number to open the matching list. **✓ Mark as seen** starts counting from now.
+- A "visit" starts after 30 minutes away. On a phone, swipe the strip sideways.
+
 
 ---
 
@@ -210,6 +297,66 @@ An article counts for the group whichever name it uses.
 **Better history:** follow OT-focused sources (Dragos, Claroty, Nozomi, Darktrace, Unit 42, Google Threat Intelligence…), set them to **Keep forever**, and use **⇣ Load older articles**.
 
 ---
+
+### CWE and CAPEC, like their own websites
+- For every weakness (CWE), the app now keeps what cwe.mitre.org shows: how it gets introduced, which languages and
+  platforms it affects, its consequences, mitigations, how to detect it, real CVEs MITRE lists as examples, and other
+  names for it.
+- Weaknesses also know their categories: the Software Development and Hardware Design views, the Comprehensive
+  Categorization, and whether they're on the newest CWE Top 25.
+- For every attack pattern (CAPEC): the attack steps (explore, experiment, exploit), what the attacker needs (skills and
+  resources), signs to watch for, consequences, mitigations and real examples, with the category it falls under.
+- The 🔬 Research tab shows all of this and links it to your CVEs and threat actors.
+
+### CWE Top lists
+- In 🔬 Research you can filter weaknesses by the lists MITRE publishes: CWE Top 25 (every year from 2019, plus the
+  older CWE/SANS lists), OWASP Top Ten (2004 to 2025), the hardware weakness lists, SEI CERT coding standards, ISA/IEC
+  62443, the PLC Top 20 and more, the same as cwe.mitre.org's External Mappings.
+
+### GitHub Advisory Database (package advisories and malware)
+- The app keeps a copy of the **GitHub Advisory Database** (github.com/advisories), in two parts:
+  - **GitHub-reviewed advisories:** security flaws in open-source packages (npm, pip, Maven, Go, Composer, RubyGems,
+    Rust, NuGet…), with which versions are affected and which version fixes it;
+  - **malware:** packages that were published to steal or do harm, per ecosystem.
+- It's a **tracker in the 🔬 Research tab**, not news: it never adds articles, alerts or digests.
+- **Speed:** GitHub allows 60 requests an hour without an account key, shared with 📦 Repos, so the first full copy
+  takes about 40 hours, in small steps. With a free read-only GitHub token (Repos → ⚙ Sources) it takes minutes. After
+  that it checks once a day.
+- See **Settings → CVE tracking → Sources → GitHub Advisory Database** for progress and counts per ecosystem.
+
+### MITRE D3FEND (defences)
+- The app keeps a copy of **MITRE D3FEND**, MITRE's catalogue of defensive techniques. It has 7 tactics (Model, Harden,
+  Detect, Isolate, Deceive, Evict, Restore) and 272 techniques, plus which ATT&CK techniques each one counters.
+- The 🔬 Research tab's 🛡 D3FEND view uses it. Today D3FEND maps countermeasures to ATT&CK **Enterprise** and **ICS**,
+  and to **SPARTA** (attacks on space systems). It lists Mobile and ATLAS techniques but has no countermeasures for them
+  yet.
+- It checks for a new D3FEND version **weekly**. See **Settings → CVE tracking → Sources → MITRE D3FEND**, which also
+  has *Run now*.
+
+### Weakness families (CWE) and attack patterns (CAPEC)
+- The app now knows how weaknesses relate. For example, *Cross-site Scripting (CWE-79)* is a kind of *Injection
+  (CWE-74)*, and NVD files it under CWE-74 too. Attack patterns have parents as well.
+- The 🔬 Research tab shows these as each weakness's **Relationships** (ChildOf, ParentOf…). It comes from MITRE's
+  weekly CWE and CAPEC downloads, so there is nothing to set up.
+
+### CVEs named in an article
+- **In the list:** up to 3 CVE chips under the title, the most important first (🔥 = in CISA's Known Exploited
+  Vulnerabilities list, then the highest score). "+2 CVEs" means the article names more: open it to see them all.
+- **In the reader:** the **CVEs named** row shows every CVE with its severity and score. **exploited** means the article
+  says it was exploited or used in the attack; those come first.
+- **Hover** a chip for a summary: score, KEV, ransomware use, CISA's exploitation rating, and the EPSS chance of
+  exploitation in the next 30 days.
+- **Click** a chip for the full details: description, every source's score, KEV dates, EPSS, weakness (CWE), MITRE
+  techniques, CISA advisories and other articles naming it. **↗** opens the official record on cve.org.
+- A grey chip has no score yet. If the CVE isn't in the app's CVE data yet (just reserved, for example), clicking it
+  opens cve.org.
+
+### ATT&CK for ICS in Articles
+- The sidebar has an **ATT&CK for ICS** folder: one collection per tactic of MITRE's industrial matrix (Initial Access …
+  Inhibit Response Function, Impair Process Control, Impact).
+- Only articles about **OT / industrial systems** go in, when they name one of that tactic's ICS techniques. Many ICS
+  technique names (such as "Valid Accounts") are also everyday IT terms, so IT news stays out.
+- The **▦** next to the folder opens the ICS matrix; it counts OT articles only.
 
 ### MITRE ATT&CK threat groups and techniques
 
@@ -294,8 +441,8 @@ The line under the menus says what you're looking at, for example: *"Qilin — 8
 - **See a channel's or feed's retention:** Videos → Channels ▾ → ⚙ shows *Retention… (1 year)*; Articles → ⚙ next to a feed shows *Retention* at the top.
 - **Topics ▾ → ✎ Edit all** lists every topic with its color and keywords to edit in one place.
 - **Retention** is shown in days with years/months, e.g. *365 days (1 year)*; typing a custom number shows what it means (*= 3 years*).
-- **Socials** (the 👥 tab, called *Accounts* before 2026-11-23): **＋** adds anything - paste profile links, subreddits (reddit.com/r/homelab) or single posts, one per line; the dialog shows what each line is. Use **Accounts ▾ → ⚙** for an account's settings (retention, refresh, name…) or to remove it, and **Platforms ▾ → ⚙** to change or remove all accounts of a platform.
-- **Subreddits** bring in every new post, checked every 30 minutes.
+- **Socials** (the 👥 tab, called *Accounts* before 2026-11-23): **＋** adds anything - paste profile links or single posts, one per line; the dialog shows what each line is. Use **Accounts ▾ → ⚙** for an account's settings (retention, refresh, name…) or to remove it, and **Platforms ▾ → ⚙** to change or remove all accounts of a platform.
+- **Subreddits can't be followed any more.** Reddit switched off its public feeds in November 2026: it now wants you to sign in, and the app never signs in for you. ＋ tells you this before adding, and your existing subreddits are paused (their saved posts stay). A notice at the top of Socials says so; ✕ hides it. You can remove the paused ones from **Accounts ▾**.
 - **Single posts** (a link to one post) are shown so you can read them right here: who wrote it (name, handle, picture), when, the post's picture and its text. Long posts start as a short preview - press **Show more ▾** (above the text) for all of it. While you read, **Show less ▴** stays at the top of the screen, just under the search bar, so you can fold the post from anywhere in it.
 - **"⚠ LinkedIn only shows this post to signed-in members"** on a card means the site showed its sign-in page instead of the post (or the post was deleted). The card is called *LinkedIn post* and shows the day it was posted. Nothing is ever done to get around that: open the post, copy its text and press **✎ Paste the post's text**. **↻** tries the site again.
 - **No duplicates:** a post that's already in Socials - one you saved, or one from an account you follow - can't be added again, even from a different-looking link (twitter.com instead of x.com, a LinkedIn share link…). The ＋ window marks it **✓ already in Socials** and skips it. If you deleted a post, you can add it again.
@@ -306,7 +453,7 @@ The line under the menus says what you're looking at, for example: *"Qilin — 8
 - **＋ Follow** under a saved post adds its author to your accounts. If that isn't possible - LinkedIn has no feed for personal profiles, and X needs your bridge or an X API token - pressing it tells you why.
 - Before you add a post, the ＋ window shows which outside site each post link will ask (for example *publish.twitter.com* for X, *www.linkedin.com* for LinkedIn). The app only uses official or public ways and never logs in for you.
 - If a site only hands over the start of a post (X does this for long posts), the card says so: press **✎ Paste the full text**, copy the post's text from the site, paste it and save. **✎** on any saved post does the same, and **↻** reads the post again from the site (text you pasted is kept).
-- **Socials → ☰ Read** shows whole posts one after another as you scroll. Click a Reddit post's title (or 💬 Thread) to read its comments; photos and videos show in the post.
+- **Socials → ☰ Read** shows whole posts one after another as you scroll. Photos and videos show in Reddit posts you already have; their comments can't be read here any more (Reddit switched off its feeds) - open the post on Reddit.
 - **Books → ⇩ Export** saves your list as a Markdown table or a CSV for a spreadsheet. **View: By topic** groups books by topic. A book with missing details or a wrong title: **✎** to edit it, **↻** to look it up again later.
 - **Follow a channel from one of its videos:** click the channel name under the video (it shows ＋ when you don't follow it yet) and pick what to download. Clicking a channel you already follow shows its videos.
 - **Channel groups:** in Videos → Channels ▾ tick channels → *🗂 Group these…* (or ⚙ → *Add to group…*). Pick the group at the top of the list to see all its channels together.
@@ -415,7 +562,7 @@ The line under the menus says what you're looking at, for example: *"Qilin — 8
 
 **👥 Socials** works the same way for **social media accounts**: their posts appear as cards, split into categories by topic.
 - **Add accounts:** **+ Add accounts**, then paste profile links, one per line.
-  - **Work straight away:** Bluesky, Mastodon (and other fediverse servers) and Reddit users or subreddits. Telegram public channels too.
+  - **Work straight away:** Bluesky, Mastodon (and other fediverse servers) and Telegram public channels.
   - **X (Twitter):** needs a bridge or the paid X API (**Settings → Integrations → X**).
   - **LinkedIn, Instagram, Facebook, Threads, TikTok:** these sites offer no feeds and forbid scraping. Run a feed bridge such as RSSHub or RSS-Bridge, paste the feed link it gives you for the profile, and choose the platform.
 - **Filters:** platform, account, several topics (any or all), unread or starred, and search. **▦ All posts** shows one grid instead of topic shelves.
@@ -446,7 +593,7 @@ Keep the GitHub projects you care about in one place. Press **＋** (*Add from G
 - **Gists, docs and websites:** paste gist links (gist.github.com/…) and GitHub Docs pages (docs.github.com/…) like repos. They get their own cards (🧾 Gist, 📄 GitHub Docs, 🌐 Website), can go in folders and be starred, and **Type** in the filters shows only one kind. Docs pages are never downloaded: the title comes from the link.
 - **Profile links ask first:** for a `github.com/<name>` line you choose *Follow all repos* (everything they publish, up to 500 - e.g. OWASP, Elastic), *Profile link only* (a 👤 card linking to the profile) or *Skip*; several at once get "for all of them" buttons.
 - **Removing an owner:** ⚙ Sources → ✕. If some of its repos are in your folders you can choose *Remove it and its repos* or *Remove it, keep its repos*. Repos you pasted yourself or starred always stay.
-- **📁 Folders:** Repos opens on your folders. Click a folder to see its repos (with all the filters); **← All folders** goes back. Make one with **＋ New folder**; **⋯** on a folder renames it, changes its emoji or colour, moves it, or deletes it (its repos stay). Put a repo in folders with **📁** on its card (a repo can be in several), tick many with **☑ Select** and use **Add to folder** / **Remove from folder**, or choose *Put them in* when adding. A repo in a folder stays even if you remove the owner or topic it came from.
+- **📁 Folders:** repos go in the same folders as your links - the Resources folder tree, map and mind map (Repos had its own folders before version 1.6.0; they were merged in on upgrade). **📁** on a card picks its folders (a repo can be in several); the folder names under the repo open the tree there. Tick many with **☑ Select → 📁 Folders…**, or choose *Put them in* when adding. A repo in a folder stays even if you remove the owner or topic it came from.
 - **Each card** shows what the repo is, its language, ★ stars, forks, licence, when it was last updated, GitHub's own tags (click one, e.g. **#homelab**, to see every repo with it) and your topics (click one to see that topic's repos). **archived** means the owner stopped maintaining it; **fork** means it's a copy of another repo.
 - **Tabs:** under the search bar, **📁 Folders**, **▦ All repos**, **🏷️ By topic**, **👤 By owner**, **💻 By language** (press **Show all ›** on a shelf to open it) and **🚀 Releases**. On a phone they're behind **☰ Filters**.
 - **Filters:** search, **Topics**, **Language**, **Type**, **Stars** (minimum), **★ Starred**, **Hide archived**, **Hide forks**. **Clear filters** resets them.
@@ -496,7 +643,7 @@ can find it quickly.
   and **click and drag to move** the map; on the keyboard, click the map and use the arrow keys, + / − and 0 (fit).
   **Fit** shows the whole map centred again. Connect two folders with
   **🧠 Goes well with…** (on the map, or in a folder's ⋯ in the tree); ✎ changes the note, ✕ removes the connection.
-- **📦 Repos** (a view button in Resources): your whole Repos screen lives here now - repo folders, all repos, by topic /
+- **📦 Repos** (a view button in Resources): your whole Repos screen lives here now - all repos, by topic /
   owner / language, releases, adding and following. The number on the button is new releases since you last looked.
   There's no separate Repos tab at the top any more - every repo is also in ☰ All links, search, the folder tree, the
   map and the mind map, and Ctrl+K finds repos as well.
@@ -525,8 +672,8 @@ can find it quickly.
     folder once GitHub has been checked.
   - A repo's **⋯** menu: **📁 Folders…** (every folder it shows under), **− Take off** this folder, or
     **🗑 Remove from Repos…** (gone from Repos and every folder; asks first).
-  - In 📦 Repos itself: **🧠** on a repo card picks its Resources folders, **☑ Select → 🧠 Resources folders…** does it
-    for many repos at once, and **＋ Add → 🧠 Also show under Resources folder** files new repos as you add them.
+  - In 📦 Repos itself: **📁** on a repo card picks its folders, **☑ Select → 📁 Folders…** does it for many repos at
+    once, and **＋ → From GitHub → 📁 Put them in** files new repos as you add them.
 - **Find any link and jump to it:** type in **Find any resource…** at the top (works from every view). Each result
   has a **📍** button: *In its folder* (opens the tree at it), *On the map*, *In the mind map* or *In its category* -
   the link is scrolled to and highlighted for a few seconds. In the tree, a link's **⋯** menu has the same choices.
@@ -547,7 +694,7 @@ can find it quickly.
   *★ Favourite*, *☆ Unfavourite* or *🗑 Delete*.
 - **Or paste links:** **＋ → 🔗 Links or GitHub repo links…** → one per line (an address, `Title | address`, or
   Markdown `[Title](address)`). For GitHub owners, topics, someone's stars or gists use **＋ → 📦 From GitHub…**.
-- **📦 Repos view:** under the 📦 Repos tab a second, quieter row picks how to show them (📁 Repo folders, ▦ All repos,
+- **📦 Repos view:** under the 📦 Repos tab a second, quieter row picks how to show them (▦ All repos,
   by topic / owner / language, 🚀 Releases); then Topics, Language, Sort and **⏷ More filters** (type, stars, starred,
   hide archived, hide forks).
 - **Categories:** offensive, red teaming, defensive, blue team & SOC, purple, threat intel, malware analysis, DFIR, malware

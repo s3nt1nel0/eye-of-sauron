@@ -33,7 +33,7 @@ def sync_now(principal: Principal = Depends(require_admin)) -> dict:
 
 
 @router.get("/techniques", dependencies=[Depends(rate_limit("attack_read", 240))])
-def tactic_techniques(framework: Literal["attack", "atlas"],
+def tactic_techniques(framework: Literal["attack", "atlas", "ics"],
                       tactic: Annotated[str, StringConstraints(min_length=2, max_length=60, pattern=r"^[A-Za-z &-]+$")],
                       _: Principal = Depends(require_read)) -> dict:
     """Techniques of one tactic that stored articles name, most-mentioned first (each with its article count)."""
@@ -58,7 +58,7 @@ def group(group_id: Annotated[str, StringConstraints(pattern=r"^G\d{4}$")], _: P
 
 # ------------------------------------------------------------------ technique matrix
 @router.get("/matrix", dependencies=[Depends(rate_limit("attack_read", 240))])
-def technique_matrix(framework: Literal["attack", "atlas"], days: int = 30, _: Principal = Depends(require_read)) -> dict:
+def technique_matrix(framework: Literal["attack", "atlas", "ics"], days: int = 30, _: Principal = Depends(require_read)) -> dict:
     """Tactics in kill-chain order with their techniques and how many stored articles name each (days = 0: all time)."""
     if days not in (0, 7, 30, 90, 365):
         raise HTTPException(status_code=422, detail="days must be 0, 7, 30, 90 or 365")

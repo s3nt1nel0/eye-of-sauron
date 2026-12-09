@@ -42,15 +42,21 @@ def _row(r, topic_map: dict[int, list[int]], folder_map: dict[int, list[int]] | 
     d["url"] = d["url"] if str(d.get("url") or "").startswith("https://") else f"{github.WEB}/{d['full_name']}"
     d["topics"] = topic_map.get(d["id"], [])
     d["folders"] = (folder_map or {}).get(d["id"], [])
+    d["res_folders"] = (folder_map or {}).get(("res", d["full_name"].lower()), [])
     return d
 
 
-def _folder_map(db, ids: list[int]) -> dict[int, list[int]]:
-    out: dict[int, list[int]] = {}
+def _folder_map(db, ids: list[int]) -> dict:
+    out: dict = {}
     for i in range(0, len(ids), 500):
         chunk = ids[i:i + 500]
         for t in db.execute(f"SELECT repo_id, folder_id FROM repo_folder_items WHERE repo_id IN ({placeholders(len(chunk))})", chunk):  # nosec B608
             out.setdefault(t["repo_id"], []).append(t["folder_id"])
+        names = [r[0] for r in db.execute(f"SELECT full_name FROM repos WHERE id IN ({placeholders(len(chunk))})", chunk)]  # nosec B608
+        if names:   # the Resources folders each repo shows under, by name (key ("res", full name))
+            for t in db.execute(f"SELECT x.full_name, f.id, f.name FROM resource_folder_repos x JOIN resource_folders f ON f.id = x.folder_id "  # nosec B608
+                                f"WHERE x.full_name IN ({placeholders(len(names))}) ORDER BY f.name", names):
+                out.setdefault(("res", t["full_name"].lower()), []).append({"id": t["id"], "name": t["name"]})
     return out
 
 
@@ -617,7 +623,8 @@ def source_only(source_id: int, _: Principal = Depends(require_read)) -> dict:
         only = db.execute("SELECT COUNT(*) FROM repo_source_links l JOIN repos r ON r.id = l.repo_id WHERE l.source_id = ? AND r.starred = 0 "
                           "AND NOT EXISTS (SELECT 1 FROM repo_source_links o WHERE o.repo_id = l.repo_id AND o.source_id != l.source_id)",
                           (source_id,)).fetchone()[0]
-        foldered = db.execute("SELECT COUNT(*) FROM repo_source_links l WHERE l.source_id = ? AND l.repo_id IN (SELECT repo_id FROM repo_folder_items) "
+        foldered = db.execute("SELECT COUNT(*) FROM repo_source_links l JOIN repos ON repos.id = l.repo_id WHERE l.source_id = ? "
+                              "AND (l.repo_id IN (SELECT repo_id FROM repo_folder_items) OR EXISTS (SELECT 1 FROM resource_folder_repos x WHERE x.full_name = repos.full_name)) "
                               "AND NOT EXISTS (SELECT 1 FROM repo_source_links o WHERE o.repo_id = l.repo_id AND o.source_id != l.source_id)",
                               (source_id,)).fetchone()[0]
     return {"repos": total, "only_here": only, "only_here_in_folders": foldered}
@@ -662,8 +669,8 @@ def remove_source(source_id: int, with_repos: bool = False, principal: Principal
             forced = db.execute(f"DELETE FROM repos WHERE id IN ({placeholders(len(listed))}) AND starred = 0 "  # nosec B608 - fixed fragments
                                 "AND id NOT IN (SELECT repo_id FROM repo_source_links)", listed).rowcount
         removed = forced + github.drop_orphans(db)
-        kept = db.execute(f"SELECT COUNT(DISTINCT repo_id) FROM repo_folder_items WHERE repo_id IN ({placeholders(len(listed))})",  # nosec B608
-                          listed).fetchone()[0] if listed else 0
+        kept = db.execute(f"SELECT COUNT(*) FROM repos WHERE id IN ({placeholders(len(listed))}) "  # nosec B608 - fixed fragments
+                          "AND (id IN (SELECT repo_id FROM repo_folder_items) OR EXISTS (SELECT 1 FROM resource_folder_repos x WHERE x.full_name = repos.full_name))", listed).fetchone()[0] if listed else 0
     audit("repo_source_removed", principal, kind=row["kind"], value=row["value"], repos_removed=removed, with_repos=with_repos)
     return {"ok": True, "repos_removed": removed, "kept_in_folders": kept}
 

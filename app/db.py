@@ -332,6 +332,330 @@ CREATE TABLE IF NOT EXISTS cwe_owasp (
     PRIMARY KEY (cwe_id, edition)
 );
 
+-- Vulnerability intelligence (2026-12-08): the official CVE List (CVE Services / cvelistV5) is the source of truth;
+-- NVD, CISA (ADP / KEV / CSAF), FIRST EPSS, MITRE CAPEC and the CTID mappings enrich it. Columns added to cves
+-- by _migrate(); the data contract with the dashboards is in docs/ARCHITECTURE.md ("Vulnerability intelligence").
+CREATE TABLE IF NOT EXISTS cve_scores (
+    cve_id   TEXT NOT NULL REFERENCES cves(id) ON DELETE CASCADE,
+    source   TEXT NOT NULL,                    -- cna | adp | nvd
+    provider TEXT NOT NULL DEFAULT '',         -- CNA / ADP short name (GitHub_M, CISA-ADP) or nvd@nist.gov
+    version  TEXT NOT NULL,                    -- 4.0 | 3.1 | 3.0 | 2.0
+    score    REAL NOT NULL,
+    severity TEXT NOT NULL,
+    vector   TEXT,
+    PRIMARY KEY (cve_id, source, provider, version)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_cve_scores_cve ON cve_scores(cve_id);
+
+CREATE TABLE IF NOT EXISTS epss_history (
+    cve_id   TEXT NOT NULL,
+    day      TEXT NOT NULL,                    -- YYYY-MM-DD (EPSS score date)
+    epss     REAL NOT NULL,
+    epss_pct REAL NOT NULL,
+    PRIMARY KEY (cve_id, day)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_epss_history_day ON epss_history(day);
+
+CREATE TABLE IF NOT EXISTS capec_patterns (
+    id          INTEGER PRIMARY KEY,           -- CAPEC-66 -> 66
+    name        TEXT NOT NULL,
+    abstraction TEXT NOT NULL DEFAULT '',      -- Meta | Standard | Detailed
+    status      TEXT NOT NULL DEFAULT '',
+    likelihood  TEXT NOT NULL DEFAULT '',
+    severity    TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT ''
+);
+-- How weaknesses / attack patterns relate (2026-12-08, for the Research tab).
+-- cwe_relations: from each weakness's Related_Weaknesses - every nature in view 1000 (Research Concepts: ChildOf,
+-- CanPrecede, PeerOf, CanAlsoBe, Requires, Overlaps, StartsWith) and ChildOf in view 1003 (the simplified mapping NVD
+-- and CNAs use); plus nature 'MemberOf' with parent_id 1003 for the 37 top-level entries of view 1003.
+CREATE TABLE IF NOT EXISTS cwe_relations (
+    cwe_id    INTEGER NOT NULL,
+    parent_id INTEGER NOT NULL,                -- the related weakness (for ChildOf: the parent)
+    nature    TEXT NOT NULL,                   -- ChildOf | MemberOf | CanPrecede | PeerOf | CanAlsoBe | Requires | ...
+    view_id   INTEGER NOT NULL,                -- 1000 | 1003
+    ordinal   TEXT NOT NULL DEFAULT '',        -- 'Primary' for the main parent
+    PRIMARY KEY (cwe_id, parent_id, nature, view_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_cwe_relations_parent ON cwe_relations(parent_id, view_id);
+-- capec_relations: from each attack pattern's Related_Attack_Patterns (ChildOf, CanPrecede, CanFollow, PeerOf).
+CREATE TABLE IF NOT EXISTS capec_relations (
+    capec_id   INTEGER NOT NULL,
+    related_id INTEGER NOT NULL,               -- for ChildOf: the parent pattern
+    nature     TEXT NOT NULL,
+    PRIMARY KEY (capec_id, related_id, nature)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_capec_relations_related ON capec_relations(related_id);
+
+-- MITRE D3FEND (2026-12-08, app/d3fend.py; for the 🔬 Research tab). IDs are the ontology's "d3f:" names.
+CREATE TABLE IF NOT EXISTS d3fend_tactics (
+    id          TEXT PRIMARY KEY,              -- d3f:Harden
+    name        TEXT NOT NULL,
+    ordinal     INTEGER,                       -- site order: Model -1, Harden 0, Detect 1 ... Restore 5
+    description TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS d3fend_techniques (
+    id          TEXT PRIMARY KEY,              -- d3f:FileHashing
+    d3fend_id   TEXT UNIQUE,                   -- D3-FH (NULL for the rare technique without one)
+    name        TEXT NOT NULL,
+    tactic_id   TEXT,                          -- d3fend_tactics.id
+    parent_id   TEXT,                          -- the technique it refines (NULL = top level under its tactic)
+    definition  TEXT NOT NULL DEFAULT '',
+    url         TEXT NOT NULL DEFAULT '',
+    ordinal     INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_d3fend_techniques_tactic ON d3fend_techniques(tactic_id);
+CREATE INDEX IF NOT EXISTS idx_d3fend_techniques_parent ON d3fend_techniques(parent_id);
+CREATE TABLE IF NOT EXISTS d3fend_artifacts (
+    id          TEXT PRIMARY KEY,              -- d3f:File (everything under d3f:Artifact)
+    name        TEXT NOT NULL,
+    parent_id   TEXT,
+    definition  TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_d3fend_artifacts_parent ON d3fend_artifacts(parent_id);
+CREATE TABLE IF NOT EXISTS d3fend_technique_artifacts (
+    technique_id TEXT NOT NULL,
+    artifact_id  TEXT NOT NULL,
+    relation     TEXT NOT NULL,                -- analyzes | hardens | isolates | monitors | filters ...
+    PRIMARY KEY (technique_id, artifact_id, relation)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_d3fend_ta_artifact ON d3fend_technique_artifacts(artifact_id);
+-- Offensive techniques D3FEND knows, per framework (enterprise | ics | mobile | atlas), mapped or not.
+CREATE TABLE IF NOT EXISTS d3fend_offensive (
+    attack_id TEXT NOT NULL,                   -- T1003.005 | T0800 | AML.T0000
+    framework TEXT NOT NULL,
+    name      TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (attack_id, framework)
+) WITHOUT ROWID;
+-- Every inferred mapping the site shows (d3fend-full-mappings.csv): defensive technique -> its artifact <- the offensive
+-- artifact <- offensive technique. Every framework D3FEND maps is stored, SPARTA included.
+CREATE TABLE IF NOT EXISTS d3fend_attack_map (
+    defensive_id    TEXT NOT NULL,             -- d3fend_techniques.id
+    attack_id       TEXT NOT NULL,
+    framework       TEXT NOT NULL,             -- enterprise | ics | mobile | atlas
+    def_artifact_id TEXT NOT NULL,             -- the artifact the defensive technique acts on
+    off_artifact_id TEXT NOT NULL,             -- the artifact the offensive technique acts on (the same or a subclass)
+    def_relation    TEXT NOT NULL DEFAULT '',  -- e.g. hardens
+    off_relation    TEXT NOT NULL DEFAULT '',  -- e.g. accesses
+    PRIMARY KEY (defensive_id, attack_id, framework, def_artifact_id, off_artifact_id, def_relation, off_relation)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_d3fend_map_attack ON d3fend_attack_map(attack_id, framework);
+-- GitHub Advisory Database (2026-12-09, app/ghsa.py, CC-BY 4.0): GitHub-reviewed and malware advisories, for the
+-- 🔬 Research tracker. Written only by the GHSA sync; never turned into articles.
+CREATE TABLE IF NOT EXISTS ghsa_advisories (
+    id           TEXT PRIMARY KEY,           -- GHSA-xxxx-xxxx-xxxx
+    cve_id       TEXT,                       -- NULL when none (malware never has one)
+    type         TEXT NOT NULL,              -- reviewed | malware
+    severity     TEXT NOT NULL DEFAULT 'unknown',  -- GitHub's words: critical | high | medium | low | unknown
+    summary      TEXT NOT NULL DEFAULT '',
+    description  TEXT NOT NULL DEFAULT '',   -- GitHub's markdown as text, <= 20,000 characters
+    cvss3_score  REAL, cvss3_vector TEXT NOT NULL DEFAULT '',
+    cvss4_score  REAL, cvss4_vector TEXT NOT NULL DEFAULT '',
+    published    INTEGER, updated INTEGER, reviewed INTEGER, withdrawn INTEGER,   -- epoch seconds; withdrawn NULL unless withdrawn
+    source_repo  TEXT NOT NULL DEFAULT '',   -- https only
+    url          TEXT NOT NULL DEFAULT '',   -- https://github.com/advisories/GHSA-...
+    refs         TEXT NOT NULL DEFAULT '[]', -- JSON list, <= 30 https URLs
+    credits      TEXT NOT NULL DEFAULT '[]', -- JSON list of {login, type}
+    ecosystems   TEXT NOT NULL DEFAULT ''    -- comma list of its packages' ecosystems
+);
+CREATE INDEX IF NOT EXISTS idx_ghsa_cve ON ghsa_advisories(cve_id);
+CREATE INDEX IF NOT EXISTS idx_ghsa_severity ON ghsa_advisories(severity);
+CREATE INDEX IF NOT EXISTS idx_ghsa_updated ON ghsa_advisories(updated);
+CREATE INDEX IF NOT EXISTS idx_ghsa_type ON ghsa_advisories(type, published);
+CREATE TABLE IF NOT EXISTS ghsa_packages (
+    ghsa_id          TEXT NOT NULL,
+    ecosystem        TEXT NOT NULL,          -- GitHub's ecosystem key: npm, pip, maven, go, composer, ...
+    name             TEXT NOT NULL,
+    vulnerable_range TEXT NOT NULL DEFAULT '',
+    first_patched    TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (ghsa_id, ecosystem, name, vulnerable_range)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_ghsa_pkg_name ON ghsa_packages(ecosystem, name);
+CREATE TABLE IF NOT EXISTS ghsa_cwes (
+    ghsa_id TEXT NOT NULL,
+    cwe_id  INTEGER NOT NULL,                -- GitHub's own CWE assignment (can differ from NVD's)
+    PRIMARY KEY (ghsa_id, cwe_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_ghsa_cwe ON ghsa_cwes(cwe_id);
+CREATE TABLE IF NOT EXISTS ghsa_aliases (
+    ghsa_id TEXT NOT NULL,
+    alias   TEXT NOT NULL,                   -- other IDs (PYSEC-..., GO-..., RUSTSEC-...), not the GHSA / CVE IDs
+    PRIMARY KEY (ghsa_id, alias)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_ghsa_alias ON ghsa_aliases(alias);
+-- CVEs MITRE lists as Observed Examples of a weakness (2026-12-08).
+CREATE TABLE IF NOT EXISTS cwe_examples (
+    cwe_id INTEGER NOT NULL,
+    cve_id TEXT NOT NULL,
+    PRIMARY KEY (cwe_id, cve_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_cwe_examples_cve ON cwe_examples(cve_id);
+-- CAPEC categories of views 1000 (Mechanisms of Attack) and 3000 (Domains of Attack), and their member patterns.
+CREATE TABLE IF NOT EXISTS capec_categories (
+    id      INTEGER NOT NULL,
+    name    TEXT NOT NULL,
+    view_id INTEGER NOT NULL,
+    PRIMARY KEY (id, view_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS capec_memberships (
+    capec_id    INTEGER NOT NULL,
+    category_id INTEGER NOT NULL,
+    view_id     INTEGER NOT NULL,
+    PRIMARY KEY (capec_id, category_id, view_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_capec_memberships_cat ON capec_memberships(category_id, view_id);
+CREATE TABLE IF NOT EXISTS capec_cwes (
+    capec_id INTEGER NOT NULL,
+    cwe_id   INTEGER NOT NULL,
+    PRIMARY KEY (capec_id, cwe_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_capec_cwes_cwe ON capec_cwes(cwe_id);
+CREATE TABLE IF NOT EXISTS capec_attack (
+    capec_id     INTEGER NOT NULL,
+    technique_id TEXT NOT NULL,                -- T1574.010
+    PRIMARY KEY (capec_id, technique_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_capec_attack_tech ON capec_attack(technique_id);
+
+-- CVE -> ATT&CK. Curated rows (CTID Mappings Explorer, KEV) are stored per CVE; derived rows come from the chain
+-- CVE -> CWE -> CAPEC -> ATT&CK, stored once per weakness (cwe_attack) and joined in the cve_attack view.
+CREATE TABLE IF NOT EXISTS cve_attack_curated (
+    cve_id       TEXT NOT NULL,
+    technique_id TEXT NOT NULL,
+    source       TEXT NOT NULL DEFAULT 'ctid',
+    mapping_type TEXT NOT NULL DEFAULT '',     -- exploitation_technique | primary_impact | secondary_impact | uncategorized
+    PRIMARY KEY (cve_id, technique_id, source)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_cve_attack_curated_tech ON cve_attack_curated(technique_id);
+CREATE TABLE IF NOT EXISTS cwe_attack (
+    cwe_id       INTEGER NOT NULL,
+    technique_id TEXT NOT NULL,
+    capecs       TEXT NOT NULL DEFAULT '[]',   -- the CAPEC IDs that link them (JSON)
+    PRIMARY KEY (cwe_id, technique_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_cwe_attack_tech ON cwe_attack(technique_id);
+CREATE VIEW IF NOT EXISTS cve_attack AS
+    SELECT cve_id, technique_id, 'curated' AS confidence, source, mapping_type FROM cve_attack_curated
+    UNION ALL
+    SELECT w.cve_id, a.technique_id, 'derived', 'capec', 'cwe-capec' FROM cve_cwes w JOIN cwe_attack a ON a.cwe_id = w.cwe_id
+    WHERE NOT EXISTS (SELECT 1 FROM cve_attack_curated c WHERE c.cve_id = w.cve_id AND c.technique_id = a.technique_id);
+
+-- ATT&CK mitigations / assets / software (all domains; ICS assets are ICS-only), written by app/attack_sync.py.
+CREATE TABLE IF NOT EXISTS attack_mitigations (
+    id          TEXT NOT NULL,                 -- M0801 / M1036
+    name        TEXT NOT NULL,
+    domain      TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    url         TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (id, domain)
+);
+CREATE TABLE IF NOT EXISTS attack_assets (
+    id          TEXT PRIMARY KEY,              -- A0001
+    name        TEXT NOT NULL,
+    domain      TEXT NOT NULL DEFAULT 'ics-attack',
+    description TEXT NOT NULL DEFAULT '',
+    url         TEXT NOT NULL DEFAULT '',
+    platforms   TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE IF NOT EXISTS attack_software (
+    id          TEXT NOT NULL,                 -- S0603
+    name        TEXT NOT NULL,
+    domain      TEXT NOT NULL,
+    kind        TEXT NOT NULL DEFAULT '',      -- malware | tool
+    aliases     TEXT NOT NULL DEFAULT '[]',
+    description TEXT NOT NULL DEFAULT '',
+    url         TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (id, domain)
+);
+CREATE TABLE IF NOT EXISTS attack_technique_mitigations (
+    technique_id  TEXT NOT NULL,
+    mitigation_id TEXT NOT NULL,
+    domain        TEXT NOT NULL,
+    PRIMARY KEY (technique_id, mitigation_id, domain)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_atm_mitigation ON attack_technique_mitigations(mitigation_id);
+CREATE TABLE IF NOT EXISTS attack_technique_assets (
+    technique_id TEXT NOT NULL,
+    asset_id     TEXT NOT NULL,
+    PRIMARY KEY (technique_id, asset_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_ata_asset ON attack_technique_assets(asset_id);
+CREATE TABLE IF NOT EXISTS attack_software_techniques (
+    software_id  TEXT NOT NULL,
+    technique_id TEXT NOT NULL,
+    PRIMARY KEY (software_id, technique_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_ast_technique ON attack_software_techniques(technique_id);
+CREATE TABLE IF NOT EXISTS attack_group_software (
+    group_id    TEXT NOT NULL,
+    software_id TEXT NOT NULL,
+    PRIMARY KEY (group_id, software_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_ags_software ON attack_group_software(software_id);
+
+-- Security advisories as structured data (CISA CSAF: ICS / IT / vulnerability advisories), app/advisories.py.
+CREATE TABLE IF NOT EXISTS advisories (
+    id        TEXT PRIMARY KEY,                -- the issuer's ID (ICSA-26-123-01) or '<issuer>:<their id>'
+    issuer    TEXT NOT NULL,                   -- CISA | ACSC | vendor-x
+    kind      TEXT NOT NULL,                   -- ics | it | vendor
+    region    TEXT NOT NULL DEFAULT '',        -- US | AU | ...
+    title     TEXT NOT NULL,
+    summary   TEXT NOT NULL DEFAULT '',
+    published INTEGER,
+    updated   INTEGER,
+    vendor    TEXT NOT NULL DEFAULT '',
+    products  TEXT NOT NULL DEFAULT '[]',
+    sectors   TEXT NOT NULL DEFAULT '[]',
+    env       TEXT NOT NULL DEFAULT '{}',      -- {"ot": 95, ...}
+    max_score REAL,
+    url       TEXT NOT NULL DEFAULT '',
+    source_path TEXT NOT NULL DEFAULT ''       -- where it was read from (CSAF file), for updates
+);
+CREATE INDEX IF NOT EXISTS idx_advisories_published ON advisories(published);
+CREATE INDEX IF NOT EXISTS idx_advisories_kind ON advisories(kind, published);
+CREATE TABLE IF NOT EXISTS advisory_cves (
+    advisory_id TEXT NOT NULL REFERENCES advisories(id) ON DELETE CASCADE,
+    cve_id      TEXT NOT NULL,
+    PRIMARY KEY (advisory_id, cve_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_advisory_cves_cve ON advisory_cves(cve_id);
+
+-- One row per run of each vulnerability-data sync (source health), newest 200 kept per source.
+CREATE TABLE IF NOT EXISTS sync_runs (
+    id          INTEGER PRIMARY KEY,
+    source      TEXT NOT NULL,                 -- cvelist | cvelist-backfill | nvd | epss | kev | cwe | capec | attack | ctid | advisories:<issuer>
+    started_at  INTEGER NOT NULL,
+    finished_at INTEGER,
+    ok          INTEGER NOT NULL DEFAULT 0,
+    items       INTEGER NOT NULL DEFAULT 0,
+    error       TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sync_runs_source ON sync_runs(source, started_at);
+
+-- Which CVEs an article names (title + text), which environments it concerns, and actor -> CVE links.
+CREATE TABLE IF NOT EXISTS article_cves (
+    article_id INTEGER NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    cve_id     TEXT NOT NULL,
+    PRIMARY KEY (article_id, cve_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_article_cves_cve ON article_cves(cve_id);
+CREATE TABLE IF NOT EXISTS article_env (
+    article_id INTEGER NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    env        TEXT NOT NULL,                  -- it | ot | iot | cloud
+    score      INTEGER NOT NULL,               -- 0-100; relevant >= 50
+    PRIMARY KEY (article_id, env)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_article_env_env ON article_env(env, score);
+CREATE TABLE IF NOT EXISTS cve_actors (
+    cve_id     TEXT NOT NULL,
+    actor_id   INTEGER NOT NULL REFERENCES entities(id) ON DELETE CASCADE,  -- the threat actor entity (threat_actor_meta.entity_id)
+    source     TEXT NOT NULL,                  -- ctid | kev | article
+    confidence TEXT NOT NULL,                  -- curated | stated | co-mention
+    articles   INTEGER NOT NULL DEFAULT 0,     -- how many articles support it (source 'article')
+    PRIMARY KEY (cve_id, actor_id, source)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_cve_actors_actor ON cve_actors(actor_id);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS cves_fts USING fts5(
     id, description, content='cves', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
 );
@@ -899,6 +1223,21 @@ def init_db(path: Path) -> None:
         conn.close()
 
 
+CVE_INTEL_COLUMNS = (
+    ("record_state", "TEXT"),             # PUBLISHED | REJECTED (CVE List)
+    ("assigner", "TEXT"),                 # CNA short name
+    ("record_updated", "INTEGER"),        # CVE List dateUpdated (epoch)
+    ("nvd_status", "TEXT"),               # NVD vulnStatus (Received, Analyzed, Deferred, ...)
+    ("ssvc_automatable", "TEXT"),         # yes | no (CISA ADP SSVC)
+    ("ssvc_impact", "TEXT"),              # partial | total
+    ("epss", "REAL"), ("epss_pct", "REAL"), ("epss_date", "TEXT"),
+    ("env_it", "INTEGER NOT NULL DEFAULT 0"), ("env_ot", "INTEGER NOT NULL DEFAULT 0"),
+    ("env_iot", "INTEGER NOT NULL DEFAULT 0"), ("env_cloud", "INTEGER NOT NULL DEFAULT 0"),
+    ("kev_action", "TEXT"), ("kev_notes", "TEXT"), ("kev_cwes", "TEXT"),
+    ("title", "TEXT"),                    # the CNA's short title, when it gives one
+)
+
+
 def _migrate(conn: sqlite3.Connection) -> None:
     """Additive, idempotent migrations for databases created by older versions."""
     feed_columns = {row[1] for row in conn.execute("PRAGMA table_info(feeds)")}
@@ -994,6 +1333,46 @@ def _migrate(conn: sqlite3.Connection) -> None:
                         ("opening_only", "INTEGER NOT NULL DEFAULT 0")):  # v9+: richer collection rules (fixed names, not user input)
         if column not in rule_columns:
             conn.execute(f"ALTER TABLE rules ADD COLUMN {column} {ddl}")
+    cwe_columns = {row[1] for row in conn.execute("PRAGMA table_info(cwe_entries)")}
+    for column, ddl in (("abstraction", "TEXT NOT NULL DEFAULT ''"),   # Pillar | Class | Base | Variant | Compound
+                        ("status", "TEXT NOT NULL DEFAULT ''"),
+                        ("description", "TEXT NOT NULL DEFAULT ''")):  # 2026-12-08 (fixed names, not user input)
+        if column not in cwe_columns:
+            conn.execute(f"ALTER TABLE cwe_entries ADD COLUMN {column} {ddl}")
+    if "details" not in cwe_columns:      # 2026-12-08: MITRE's detail sections (JSON)
+        conn.execute("ALTER TABLE cwe_entries ADD COLUMN details TEXT NOT NULL DEFAULT ''")
+    capec_columns = {row[1] for row in conn.execute("PRAGMA table_info(capec_patterns)")}
+    if "details" not in capec_columns:
+        conn.execute("ALTER TABLE capec_patterns ADD COLUMN details TEXT NOT NULL DEFAULT ''")
+    if "abstraction" not in cwe_columns or "details" not in cwe_columns or "details" not in capec_columns:
+        # once: download the CWE and CAPEC catalogs again to fill the new data
+        conn.execute("INSERT INTO sync_state (key, value) VALUES ('cwe_synced', '0') "
+                     "ON CONFLICT(key) DO UPDATE SET value = '0'")
+        conn.execute("INSERT INTO sync_state (key, value) VALUES ('vuln_job:capec', '0') "
+                     "ON CONFLICT(key) DO UPDATE SET value = '0'")
+    if not conn.execute("SELECT 1 FROM sync_state WHERE key = 'cwe_views_rev' AND value = '2'").fetchone():
+        # once (2026-12-09): read the CWE catalog again so every view's memberships (Top lists) are stored
+        conn.execute("INSERT INTO sync_state (key, value) VALUES ('cwe_synced', '0') ON CONFLICT(key) DO UPDATE SET value = '0'")
+        conn.execute("INSERT INTO sync_state (key, value) VALUES ('cwe_views_rev', '2') ON CONFLICT(key) DO UPDATE SET value = '2'")
+    if not conn.execute("SELECT 1 FROM sync_state WHERE key = 'mitre_blocks_rev' AND value = '1'").fetchone():
+        # once (2026-12-10): read CWE and CAPEC again so the detail sections get their *_blocks layout
+        for key in ("cwe_synced", "vuln_job:capec"):
+            conn.execute("INSERT INTO sync_state (key, value) VALUES (?, '0') ON CONFLICT(key) DO UPDATE SET value = '0'", (key,))
+        conn.execute("INSERT INTO sync_state (key, value) VALUES ('mitre_blocks_rev', '1') ON CONFLICT(key) DO UPDATE SET value = '1'")
+    cve_columns ={row[1] for row in conn.execute("PRAGMA table_info(cves)")}
+    for column, ddl in CVE_INTEL_COLUMNS:  # 2026-12-08 vulnerability intelligence (fixed names, not user input)
+        if column not in cve_columns:
+            conn.execute(f"ALTER TABLE cves ADD COLUMN {column} {ddl}")
+    if "nvd_status" not in cve_columns:
+        # once: records so far came from NVD - keep their NVD status and score as NVD's (the CVE List adds the CNA's)
+        conn.execute("UPDATE cves SET nvd_status = status WHERE source = 'nvd'")
+        conn.execute("INSERT OR IGNORE INTO cve_scores (cve_id, source, provider, version, score, severity, vector) "
+                     "SELECT id, 'nvd', 'nvd@nist.gov', cvss_version, score, severity, vector FROM cves "
+                     "WHERE source = 'nvd' AND score IS NOT NULL AND cvss_version IS NOT NULL")
+    for name, cols in (("idx_cves_epss", "epss"), ("idx_cves_kev_epss", "kev, epss"), ("idx_cves_env_it", "env_it"),
+                       ("idx_cves_env_ot", "env_ot"), ("idx_cves_env_iot", "env_iot"), ("idx_cves_env_cloud", "env_cloud"),
+                       ("idx_cves_record_updated", "record_updated")):
+        conn.execute(f"CREATE INDEX IF NOT EXISTS {name} ON cves({cols})")
     resource_columns = {row[1] for row in conn.execute("PRAGMA table_info(resources)")}
     if resource_columns and "summary" not in resource_columns:  # Resources: what it's for + what you get out of it
         conn.execute("ALTER TABLE resources ADD COLUMN summary TEXT NOT NULL DEFAULT ''")
@@ -1006,12 +1385,42 @@ def _migrate(conn: sqlite3.Connection) -> None:
                      "SELECT DISTINCT full_name, 1, CAST(strftime('%s', 'now') AS INTEGER) FROM resource_folder_repos")
         conn.execute("UPDATE resource_repo_meta SET keep = 1 WHERE full_name IN (SELECT full_name FROM resource_folder_repos)")
         conn.execute("INSERT OR REPLACE INTO sync_state (key, value) VALUES ('resource_folders_kept_seeded', '1')")
+    if not conn.execute("SELECT 1 FROM sync_state WHERE key = 'repo_folders_merged'").fetchone():
+        _merge_repo_folders(conn)
     from app import video_links  # one stored copy per video: fold old duplicates, then videos.video_id is UNIQUE
 
     merged = video_links.ensure_unique(conn)
     if merged and merged["removed"]:
         logging.getLogger("eos.db").info("Merged %d duplicate video copies (%d videos) into one copy each",
                                          merged["removed"], merged["sets"])
+
+
+def _merge_repo_folders(conn: sqlite3.Connection) -> None:
+    """Once: 📦 Repos' own folders merge into the Resources folders (one folder system). A repo that is in a Repos folder
+    but in no Resources folder goes into the Resources folder of the same name (made at the top level if there is none)
+    and counts as placed by you. The old Repos folders stay in the database (hidden) so the merge can be undone."""
+    t = int(time.time())
+    rows = conn.execute("SELECT r.full_name, f.name FROM repo_folder_items i JOIN repos r ON r.id = i.repo_id "
+                        "JOIN repo_folders f ON f.id = i.folder_id WHERE NOT EXISTS "
+                        "(SELECT 1 FROM resource_folder_repos x WHERE x.full_name = r.full_name) ORDER BY f.position, f.id").fetchall()
+    made: dict[str, int] = {}
+    for full_name, folder in rows:
+        key = folder.strip().lower()
+        if key not in made:
+            hit = conn.execute("SELECT id FROM resource_folders WHERE name = ? COLLATE NOCASE ORDER BY parent_id IS NOT NULL, id LIMIT 1",
+                               (folder.strip(),)).fetchone()
+            if hit:
+                made[key] = hit[0]
+            else:
+                pos = conn.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM resource_folders WHERE parent_id IS NULL").fetchone()[0]
+                made[key] = conn.execute("INSERT INTO resource_folders (parent_id, name, position, created_at) VALUES (NULL, ?, ?, ?)",
+                                         (folder.strip()[:120], pos, t)).lastrowid
+        conn.execute("INSERT OR IGNORE INTO resource_folder_repos (folder_id, full_name, added_at) VALUES (?, ?, ?)", (made[key], full_name, t))
+        conn.execute("INSERT INTO resource_repo_meta (full_name, keep, updated_at) VALUES (?, 1, ?) "
+                     "ON CONFLICT(full_name) DO UPDATE SET keep = 1, updated_at = excluded.updated_at", (full_name, t))
+    if rows:
+        logging.getLogger("eos.db").info("Merged %d repo(s) from Repos folders into Resources folders", len(rows))
+    conn.execute("INSERT OR REPLACE INTO sync_state (key, value) VALUES ('repo_folders_merged', '1')")
 
 
 @contextmanager

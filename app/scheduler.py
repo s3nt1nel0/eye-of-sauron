@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -18,6 +19,7 @@ log = logging.getLogger("eos.scheduler")
 
 TICK_SECONDS = 30
 RETENTION_INTERVAL = 3600
+LOCKED_RETRY_PAUSES = (5, 15)   # seconds before fetching a feed again when the database was busy
 
 
 class Scheduler:
@@ -54,6 +56,9 @@ class Scheduler:
             try:
                 self._tick()
                 cve_sync.maybe_start()
+                from app.vuln_sync import vuln_sync
+
+                vuln_sync.maybe_start()                # CVE List, EPSS, CISA advisories, CAPEC, CTID, article links
                 from app.observatory import refresher as observatory_refresher
 
                 observatory_refresher.maybe_start()   # 🔭 public threat data for the dashboards (paced, cached)
@@ -96,7 +101,24 @@ class Scheduler:
 
     def _fetch_one(self, feed_id: int) -> None:
         try:
-            fetch_feed(feed_id)
+            for attempt, pause in enumerate((*LOCKED_RETRY_PAUSES, None)):
+                try:
+                    fetch_feed(feed_id)
+                    break
+                except sqlite3.OperationalError as exc:
+                    # Another writer (startup syncs: NVD, EPSS, KEV, other feeds) held the database past the 15 s
+                    # timeout. The feed's transaction was rolled back, so fetching it again is safe.
+                    if "locked" not in str(exc) or pause is None:
+                        raise
+                    log.info("Feed %d: database busy, trying again in %d s (attempt %d)", feed_id, pause, attempt + 2)
+                    if self._stop.wait(pause):
+                        break
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc):
+                log.exception("Unexpected error fetching feed %d", feed_id)
+            else:
+                log.warning("Feed %d: database still busy after %d tries; it is fetched again on the next round",
+                            feed_id, len(LOCKED_RETRY_PAUSES) + 1)
         except Exception:
             log.exception("Unexpected error fetching feed %d", feed_id)
         finally:

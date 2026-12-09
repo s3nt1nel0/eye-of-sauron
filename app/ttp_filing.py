@@ -15,8 +15,11 @@ technique put it there, and the collections are exactly the tactics of MITRE's c
                   does (source = 'rule'; manual filings are never touched). A collection you took an article out
                   of by hand (``ttp_tag_removed``) is not filed again.
 
-The ATT&CK collections are the Enterprise matrix: only Enterprise techniques file into them. ICS and Mobile
-techniques an article names still show as technique chips, without a tactic collection.
+The ATT&CK collections are the Enterprise matrix: only Enterprise techniques file into them. Since 2026-12-08 the
+"ATT&CK for ICS: <Tactic>" collections follow MITRE's ICS matrix the same way, filed from ICS techniques - but only for
+articles about OT / industrial systems (article environment ``ot`` >= 50, app/cve_env.py), because many ICS technique
+names ("Valid Accounts", "Exploit Public-Facing Application") are also Enterprise names. Mobile techniques still show
+as technique chips, without a tactic collection.
 """
 
 from __future__ import annotations
@@ -35,7 +38,10 @@ log = logging.getLogger("eos.ttp")
 REV = "1"
 ATTACK_SLUG, ATLAS_SLUG = "mitre-attack-techniques", "mitre-atlas-techniques"
 FRAMEWORKS = {"attack": ("ATT&CK: ", ATTACK_SLUG, "enterprise-attack", "#475569"),
-              "atlas": ("ATLAS: ", ATLAS_SLUG, "atlas", "#7c3aed")}
+              "atlas": ("ATLAS: ", ATLAS_SLUG, "atlas", "#7c3aed"),
+              "ics": ("ATT&CK for ICS: ", ATTACK_SLUG, "ics-attack", "#b45309")}
+ICS_PREFIX = FRAMEWORKS["ics"][0]
+OT_RELEVANT = 50
 # "Name (T1566)", "Name (T1566.001)", "Name (TA0001)", "Name (AML.T0051)", "Name (AML.TA0002)"
 ANY_ID = re.compile(r"\(((?:AML\.)?TA?\d{4}(?:\.\d{3})?)\)$")
 TACTIC_ID = re.compile(r"^(?:AML\.)?TA\d{4}$")
@@ -47,6 +53,8 @@ DEFAULT_TACTICS = {
     "atlas": ["Reconnaissance", "Resource Development", "AI Attack Adaptation", "Initial Access", "AI Model Access", "Execution",
               "Persistence", "Privilege Escalation", "Defense Evasion", "Credential Access", "Discovery", "Lateral Movement",
               "Collection", "Command and Control", "Exfiltration", "Impact"],
+    "ics": ["Initial Access", "Execution", "Persistence", "Privilege Escalation", "Evasion", "Discovery", "Lateral Movement",
+            "Collection", "Command and Control", "Inhibit Response Function", "Impair Process Control", "Impact"],
 }
 _lock = threading.Lock()
 
@@ -148,10 +156,14 @@ def file(db: sqlite3.Connection, article_ids: list[int] | None = None) -> tuple[
     if article_ids is not None and not article_ids:
         return 0, 0
     managed = [r[0] for r in db.execute(
-        "SELECT t.id FROM tags t WHERE (t.name LIKE 'ATT&CK: %' OR t.name LIKE 'ATLAS: %') "
+        "SELECT t.id FROM tags t WHERE (t.name LIKE 'ATT&CK: %' OR t.name LIKE 'ATLAS: %' OR t.name LIKE 'ATT&CK for ICS: %') "
         "AND NOT EXISTS (SELECT 1 FROM rules r WHERE r.tag_id = t.id)")]  # a tag with a rule of your own keeps its rule filings
     if not managed:
         return 0, 0
+    ics = [r[0] for r in db.execute("SELECT id FROM tags WHERE name LIKE 'ATT&CK for ICS: %'")] or [-1]
+    # ICS tactic collections only take articles about OT / industrial systems (see the module docstring)
+    ot_gate = (f"(m.tag_id NOT IN ({','.join(str(int(i)) for i in ics)}) OR EXISTS (SELECT 1 FROM article_env v "
+               f"WHERE v.article_id = ae.article_id AND v.env = 'ot' AND v.score >= {int(OT_RELEVANT)}))")
     added = removed = 0
     chunks = [None] if article_ids is None else [article_ids[i : i + 500] for i in range(0, len(article_ids), 500)]
     for chunk in chunks:
@@ -159,14 +171,15 @@ def file(db: sqlite3.Connection, article_ids: list[int] | None = None) -> tuple[
         added += db.execute(
             "INSERT OR IGNORE INTO article_tags (article_id, tag_id, source, created_at) "
             "SELECT DISTINCT ae.article_id, m.tag_id, 'rule', ? FROM article_entities ae "
-            f"JOIN ttp_entity_tags m ON m.entity_id = ae.entity_id WHERE 1 = 1{scope} "  # nosec B608 - placeholders only
+            f"JOIN ttp_entity_tags m ON m.entity_id = ae.entity_id WHERE {ot_gate}{scope} "  # nosec B608 - placeholders / ints only
             "AND NOT EXISTS (SELECT 1 FROM ttp_tag_removed x WHERE x.article_id = ae.article_id AND x.tag_id = m.tag_id)",
             [now(), *args]).rowcount
         scope, args = ("", []) if chunk is None else (f" AND article_id IN ({placeholders(len(chunk))})", list(chunk))
         removed += db.execute(
             f"DELETE FROM article_tags WHERE source = 'rule' AND tag_id IN ({placeholders(len(managed))}){scope} "  # nosec B608
             "AND NOT EXISTS (SELECT 1 FROM article_entities ae JOIN ttp_entity_tags m ON m.entity_id = ae.entity_id "
-            "WHERE ae.article_id = article_tags.article_id AND m.tag_id = article_tags.tag_id)", [*managed, *args]).rowcount
+            f"WHERE ae.article_id = article_tags.article_id AND m.tag_id = article_tags.tag_id AND {ot_gate})",  # nosec B608
+            [*managed, *args]).rowcount
     return added, removed
 
 

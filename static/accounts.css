@@ -49,3 +49,10 @@
 .acc-detected code, .acc-batch code { overflow-wrap: anywhere; word-break: break-all; }
 /* a short card (e.g. a post waiting for its text) keeps its own height instead of stretching to its row's tallest card */
 #accGrid.lib-grid:not(.shelves), #accGrid .lib-shelf-row { align-items: start; }
+
+/* Reddit switched off its public feeds: a plain notice at the top, and the reason in the ＋ dialog */
+.acc-notice { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0; padding: 8px 10px; border: 1px solid var(--warn, #b45309);
+  border-radius: 8px; background: color-mix(in srgb, var(--warn, #b45309) 10%, transparent); overflow-wrap: anywhere; }
+.acc-notice > span { flex: 1; min-width: 0; }
+.acc-notice .icon-btn { flex: none; min-width: 32px; min-height: 32px; }
+.acc-off { display: block; color: var(--muted, inherit); }

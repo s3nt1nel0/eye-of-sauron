@@ -231,7 +231,7 @@
 
   // ======================================================================= settings / theme
   // ---------------------------------------------------------------- tab order (drag the tabs, or Settings → Arrange tabs…)
-  const TAB_IDS = { reader: "modeReader", dashboard: "modeDash", library: "modeLibrary", accounts: "modeAccounts",
+  const TAB_IDS = { reader: "modeReader", dashboard: "modeDash", research: "modeResearch", library: "modeLibrary", accounts: "modeAccounts",
     podcasts: "modePodcasts", repos: "modeRepos", resources: "modeResources", threatmap: "modeThreatmap" };
   const tabBar = () => document.querySelector(".mode-switch");
   const tabKeys = () => [...(tabBar() ? tabBar().children : [])].map((b) => b.dataset.tab).filter(Boolean);
@@ -249,7 +249,7 @@
     if (res) state.settings = res;
     applyTabOrder();
   }
-  /** Drag a tab left or right to move it (mouse / pen); Alt+Shift+←/→ moves the focused tab (keyboard). */
+  /** Drag a tab up or down in the ☰ tab menu to move it (mouse / pen); Alt+Shift+↑/↓ moves the focused tab (keyboard). */
   function setupTabDrag() {
     const bar = tabBar();
     if (!bar || bar.dataset.dragReady) return;
@@ -261,10 +261,10 @@
       b.addEventListener("dragstart", (e) => { dragged = b; b.classList.add("tab-dragging"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", b.dataset.tab); });
       b.addEventListener("dragend", () => { if (dragged) dragged.classList.remove("tab-dragging"); dragged = null; });
       b.addEventListener("keydown", (e) => {
-        if (!e.altKey || !e.shiftKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+        if (!e.altKey || !e.shiftKey || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
         e.preventDefault();
         const order = tabKeys();
-        const i = order.indexOf(b.dataset.tab), j = i + (e.key === "ArrowLeft" ? -1 : 1);
+        const i = order.indexOf(b.dataset.tab), j = i + (e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 1);
         if (j < 0 || j >= order.length) return;
         [order[i], order[j]] = [order[j], order[i]];
         saveTabOrder(order).then(() => b.focus());
@@ -276,7 +276,7 @@
       const over = e.target.closest(".mode-switch > button");
       if (!over || over === dragged) return;
       const r = over.getBoundingClientRect();
-      bar.insertBefore(dragged, e.clientX > r.left + r.width / 2 ? over.nextSibling : over);
+      bar.insertBefore(dragged, e.clientY > r.top + r.height / 2 ? over.nextSibling : over);   // the tab menu is a column
     });
     bar.addEventListener("drop", (e) => {
       if (!dragged) return;
@@ -423,9 +423,9 @@
       caret.addEventListener("click", toggle);
       caret.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") toggle(e); });
       head.firstChild.replaceWith(caret);
-      const matrixBtn = key === "ATT&CK" || key === "ATLAS" ? h("button", { type: "button", class: "feed-gear matrix-btn", text: "▦",
+      const matrixBtn = key === "ATT&CK" || key === "ATLAS" || key === "ATT&CK for ICS" ? h("button", { type: "button", class: "feed-gear matrix-btn", text: "▦",
         title: `${key} technique matrix: every technique by tactic, coloured by how many articles name it`, "aria-label": `${key} technique matrix`,
-        onclick: (e) => { e.stopPropagation(); window.FW.intel.matrix(key === "ATLAS" ? "atlas" : "attack"); } }) : null;
+        onclick: (e) => { e.stopPropagation(); window.FW.intel.matrix(key === "ATLAS" ? "atlas" : key === "ATT&CK for ICS" ? "ics" : "attack"); } }) : null;
       wrap.append(matrixBtn ? h("div", { class: "side-row matrix-row" }, head, matrixBtn) : head, h("div", { class: "children" }, items.map((x) => tagItem(x, true))));
       tagSection.append(wrap);
     }
@@ -699,10 +699,11 @@
 
   /** The techniques an article names that belong to one of its tactic collections ("ATT&CK: Execution", "ATLAS: Execution"). */
   function ttpsOfTag(tag, ttps) {
-    const m = /^(ATT&CK|ATLAS): (.+)$/.exec(tag.name || "");
+    const m = /^(ATT&CK|ATLAS|ATT&CK for ICS): (.+)$/.exec(tag.name || "");
     if (!m || !ttps || !ttps.length) return [];
-    const fw = m[1] === "ATLAS" ? "atlas" : "attack";
     const want = m[2].toLowerCase();
+    if (m[1] === "ATT&CK for ICS") return ttps.filter((t) => (t.ics_tactics || []).some((x) => x.toLowerCase() === want));
+    const fw = m[1] === "ATLAS" ? "atlas" : "attack";
     return ttps.filter((t) => t.framework === fw && (t.tactics || []).some((x) => x.toLowerCase() === want));
   }
 
@@ -774,7 +775,7 @@
   function chip(tag, onRemove, ttps, aid, named) {
     const own = ttpsOfTag(tag, ttps);
     const tactic = tacticNamed(tag, named);
-    const isTactic = /^(ATT&CK|ATLAS): /.test(tag.name || "");
+    const isTactic = /^(ATT&CK|ATLAS|ATT&CK for ICS): /.test(tag.name || "");
     const filed = tag.source !== "rule" ? "Filed manually" : isTactic ? "Filed from the techniques this article names" : "Filed by rule";
     if (!own.length && !tactic) {
       return h("span", { class: "chip", style: { "--chip": safeColor(tag.color) }, title: filed },
@@ -843,12 +844,61 @@
 
   /** Above the list of an "ATT&CK: <tactic>" / "ATLAS: <tactic>" collection: that tactic's techniques, most-mentioned first. */
   let ttpStripKey = "";
+  // ----------------------------------------------------------------------- CVE chips (the CVEs an article names)
+  const CVE_SEV = { CRITICAL: "Critical", HIGH: "High", MEDIUM: "Medium", LOW: "Low", NONE: "None" };
+  const cveRecordUrl = (id) => `https://www.cve.org/CVERecord?id=${encodeURIComponent(id)}`;
+  const cveSevText = (c) => (c.severity && CVE_SEV[c.severity] ? `${CVE_SEV[c.severity]}${c.score !== null && c.score !== undefined ? ` ${Number(c.score).toFixed(1)}` : ""}` : "");
+  function cveTitle(c) {
+    return [c.id,
+      cveSevText(c) || (c.known ? "no score yet" : "not in the CVE data yet"),
+      c.kev ? (c.kev_ransomware ? "CISA KEV: known to be exploited, used by ransomware" : "CISA KEV: known to be exploited") : null,
+      c.exploitation === "active" && !c.kev ? "CISA: exploitation active" : null,
+      c.epss !== null && c.epss !== undefined ? `EPSS ${(c.epss * 100).toFixed(c.epss < 0.1 ? 1 : 0)}% chance of exploitation in the next 30 days` : null,
+      c.attack ? "the article says it was exploited / used in the attack" : null,
+      c.known ? "click for details" : "click to open its record on cve.org"].filter(Boolean).join(" · ");
+  }
+  function openCveDetails(c) {
+    const FW = window.FW || {};
+    if (!c.known) window.open(cveRecordUrl(c.id), "_blank", "noopener,noreferrer");
+    else if (FW.explorer && FW.explorer.available && FW.explorer.available()) FW.explorer.openCveDrawer(c.id);
+    else if (FW.cve) FW.cve.openCve(c.id);
+    else window.open(cveRecordUrl(c.id), "_blank", "noopener,noreferrer");
+  }
+  function cveChip(c, full) {
+    const sev = /^(CRITICAL|HIGH|MEDIUM|LOW|NONE)$/.test(c.severity || "") ? c.severity.toLowerCase() : "unscored";
+    return h("button", { type: "button", class: `chip cve-chip cve-${sev}${c.kev ? " kev" : ""}${c.attack ? " attack" : ""}`, title: cveTitle(c), "aria-label": cveTitle(c),
+      onclick: (e) => { e.stopPropagation(); openCveDetails(c); } },
+      c.kev ? h("span", { class: "cve-flag", "aria-hidden": "true", text: "🔥" }) : null,
+      h("code", { text: c.id }),
+      full && cveSevText(c) ? h("span", { class: "cve-sev", text: cveSevText(c) }) : null,
+      full && c.attack ? h("span", { class: "cve-attack", text: "exploited" }) : null);
+  }
+  /** Article list: up to 3 CVE chips (KEV first, then the highest score) and "+n CVEs". */
+  function cveCardRow(a) {
+    const cves = a.cves || [];
+    if (!cves.length) return null;
+    const more = (a.cve_total || cves.length) - Math.min(cves.length, 3);
+    return h("div", { class: "cve-row" }, cves.slice(0, 3).map((c) => cveChip(c, false)),
+      more > 0 ? h("span", { class: "chip cve-more", title: "Open the article to see every CVE it names", text: `+${more} CVE${more === 1 ? "" : "s"}` }) : null);
+  }
+  /** Reader: every CVE the article names (the ones it says were exploited first), each with its cve.org record. */
+  function cveReaderRow(a) {
+    const cves = [...(a.cves || [])].sort((x, y) => (y.attack ? 1 : 0) - (x.attack ? 1 : 0));
+    if (!cves.length) return null;
+    const total = a.cve_total || cves.length;
+    return h("div", { class: "cve-row reader" }, h("span", { class: "ttp-label", text: total === 1 ? "CVE named" : `CVEs named (${total})` }),
+      cves.map((c) => h("span", { class: "cve-pair" }, cveChip(c, true),
+        h("a", { class: "chip cve-link", href: cveRecordUrl(c.id), target: "_blank", rel: "noopener noreferrer",
+          title: `Open ${c.id} on cve.org (the official record)`, "aria-label": `Open ${c.id} on cve.org`, text: "↗" }))),
+      total > cves.length ? h("span", { class: "muted small", text: `…and ${total - cves.length} more` }) : null);
+  }
+
   async function renderTtpStrip() {
     const strip = $("#ttpStrip");
     if (!strip) return;
     const v = state.view;
     const tag = v.type === "tag" && !state.q ? (state.sidebar.tags || []).find((t) => t.id === v.id) : null;
-    const m = tag ? /^(ATT&CK|ATLAS): (.+)$/.exec(tag.name) : null;
+    const m = tag ? /^(ATT&CK|ATLAS|ATT&CK for ICS): (.+)$/.exec(tag.name) : null;
     const key = m ? tag.name : "";
     if (key === ttpStripKey) return;
     if (v.type === "ttp" || v.type === "entity") {  // a technique's / entity's own list: its page (and the matrix)
@@ -865,7 +915,7 @@
     strip.hidden = true;
     fill(strip);
     if (!m) return;
-    const fw = m[1] === "ATLAS" ? "atlas" : "attack";
+    const fw = m[1] === "ATLAS" ? "atlas" : m[1] === "ATT&CK for ICS" ? "ics" : "attack";
     const data = await api("GET", `/attack/techniques?framework=${fw}&tactic=${encodeURIComponent(m[2])}`).catch(() => null);
     if (ttpStripKey !== key || !data || !data.items.length) return;
     const open = store.get("fw-ttp-strip", true) !== false;
@@ -876,6 +926,37 @@
           onclick: () => window.FW.intel.matrix(fw) })));
     fill(strip, box);
     strip.hidden = false;
+  }
+
+  /** Reader: "🧩 Same story from n other sources" - each source's name opens its version; up to 8, then "+n more". */
+  const storyReaderAll = new Set();  // story ids whose full source list is shown in the reader
+  function storyReaderRow(a) {
+    if (state.settings.story_grouping === false || !a.story_id) return null;
+    const story = a.story || [];
+    const others = story.filter((m) => m.id !== a.id);
+    if (!others.length) return null;
+    storyCache.set(a.story_id, story);  // the list's "+n sources" fold reuses it
+    const sid = a.story_id;
+    const shown = storyReaderAll.has(sid) ? others : others.slice(0, 8);
+    const unread = story.filter((m) => !m.is_read && m.id !== a.id).map((m) => m.id);
+    const n = others.length;
+    return h("div", { class: "story-reader" },
+      h("span", { class: "ttp-label", text: `🧩 Same story from ${n} other source${n === 1 ? "" : "s"}` }),
+      shown.map((m) => h("button", { type: "button", class: `chip story-chip${m.is_read ? " read" : ""}`,
+        title: `${m.title} · ${relTime(m.sort_ts)} - read this source`, "aria-label": `Read ${m.feed_title}: ${m.title}`,
+        onclick: () => { if (state.settings.mark_read_on_open) m.is_read = 1; openArticle(m.id); } },
+        h("span", { class: "story-chip-src", text: m.feed_title }), h("span", { class: "story-chip-time", text: relTime(m.sort_ts) }))),
+      n > shown.length ? h("button", { type: "button", class: "chip story-chip more", text: `+${n - shown.length} more`,
+        onclick: () => { storyReaderAll.add(sid); renderReader(); } }) : null,
+      unread.length ? h("button", { type: "button", class: "chip story-chip mark", text: `✓ Mark ${unread.length} read`,
+        title: "Mark the other sources of this story as read",
+        onclick: async () => {
+          const res = await guarded(() => api("POST", "/articles/mark-read", { ids: unread }));
+          if (!res) return;
+          for (const m of story) if (unread.includes(m.id)) m.is_read = 1;
+          for (const id of unread) patchLocal(id, { is_read: 1 });
+          renderList(); renderReader(); loadSidebar();
+        } }) : null);
   }
 
   /** "+n sources" under the first article of a story: unfolds the other sources (click one to read it). */
@@ -977,6 +1058,7 @@
         h("span", { class: "time", title: fullDate(a.sort_ts), text: relTime(a.sort_ts) })),
       h("div", { class: "title" }, marked(a.title)),
       state.settings.show_snippets && a.snippet ? h("div", { class: "snippet" }, marked(a.snippet)) : null,
+      cveCardRow(a),
       storyFold(a),
       tagFold("articles", (a.tags || []).length + looseTtps(a).length, (single) => [
         a.tags && a.tags.length ? h("div", { class: "chips" }, a.tags.map((t) => chip(t, null, a.ttps, a.id, a.ttp_tactics))) : null,
@@ -1236,6 +1318,8 @@
           h("span", { text: fullDate(a.published || a.fetched_at) }),
           state.settings.show_reading_time !== false && a.read_minutes ? h("span", { text: `${a.read_minutes} min read` }) : null),
         a.tags && a.tags.length ? h("div", { class: "chips" }, a.tags.map((t) => chip(t, () => removeTag(a.id, t.id), a.ttps, a.id, a.ttp_tactics))) : null,
+        storyReaderRow(a),
+        cveReaderRow(a),
         looseTtps(a).length ? h("div", { class: "ttp-row" }, h("span", { class: "ttp-label", text: "Other techniques named" }),
           looseTtps(a).map((t) => [ttpChip(t), h("a", { class: "chip ttp-link", href: safeUrl(t.url), target: "_blank", rel: "noopener noreferrer",
             title: `Open ${t.id} on MITRE's site`, "aria-label": `Open ${t.id} on MITRE's site`, text: "↗" }),
@@ -2236,7 +2320,7 @@ curl -X POST -H "Authorization: Bearer $FW_TOKEN" -H "Content-Type: application/
   // ======================================================================= mode switch
   function currentMode() {
     const cl = $("#app").classList;
-    return cl.contains("mode-dashboard") ? "dashboard" : cl.contains("mode-library") ? "library" : cl.contains("mode-accounts") ? "accounts" : cl.contains("mode-podcasts") ? "podcasts" : cl.contains("mode-threatmap") ? "threatmap" : "reader";
+    return cl.contains("mode-dashboard") ? "dashboard" : cl.contains("mode-research") ? "research" : cl.contains("mode-library") ? "library" : cl.contains("mode-accounts") ? "accounts" : cl.contains("mode-podcasts") ? "podcasts" : cl.contains("mode-threatmap") ? "threatmap" : "reader";
   }
 
   // ----------------------------------------------------------------------- sidebar show / hide
@@ -2267,10 +2351,63 @@ curl -X POST -H "Authorization: Bearer $FW_TOKEN" -H "Content-Type: application/
     syncSidebarButton();
   }
 
+  // ----------------------------------------------------------------------- tab menu (☰ on every screen size)
+  /** The tabs live in a side menu. ☰ (or t, or the open tab's name next to the logo) opens it; picking a tab,
+   *  Esc or a click outside closes it. ↑ / ↓ move between tabs while it's open. */
+  const navIsOpen = () => $("#app").classList.contains("nav-open");
+  function setNav(open, focusBack = false) {
+    const nav = $("#appNav"), btn = $("#navBtn");
+    if (!nav || !btn) return;
+    $("#app").classList.toggle("nav-open", open);
+    $("#appNavScrim").hidden = !open;
+    nav.inert = !open;   // closed: out of the Tab order and hidden from screen readers
+    btn.setAttribute("aria-expanded", String(open));
+    btn.setAttribute("aria-label", open ? "Close the tab menu" : "Open the tab menu");
+    $("#navCurrent").setAttribute("aria-expanded", String(open));
+    if (open) {
+      const cur = nav.querySelector('.mode-switch > button[aria-pressed="true"]:not([hidden])') || nav.querySelector(".mode-switch > button:not([hidden])");
+      if (cur) cur.focus({ preventScroll: true });
+    } else if (focusBack) btn.focus({ preventScroll: true });
+  }
+  /** The button next to the logo shows the open tab ("📊 Dashboards"). */
+  function syncNavCurrent() {
+    const out = $("#navCurrent");
+    const b = document.querySelector('.mode-switch > button[aria-pressed="true"]');
+    if (!out || !b) return;
+    const label = b.textContent.trim();
+    if (out.dataset.label === label) return;
+    out.dataset.label = label;
+    const [, ico = "", name = label] = label.match(/^(\S+)\s+(.*)$/) || [];
+    out.replaceChildren(h("span", { class: "nc-ico", text: ico }), h("span", { class: "nc-name", text: name }));
+    out.setAttribute("aria-label", `${name} - open the tab menu`);
+  }
+  function setupNav() {
+    const nav = $("#appNav");
+    if (!nav || nav.dataset.ready) return;
+    nav.dataset.ready = "1";
+    $("#navBtn").addEventListener("click", () => setNav(!navIsOpen()));
+    $("#navCurrent").addEventListener("click", () => setNav(!navIsOpen()));
+    $("#appNavScrim").addEventListener("click", () => setNav(false));
+    nav.addEventListener("click", (e) => { if (e.target.closest(".mode-switch > button")) setNav(false); });
+    nav.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); setNav(false, true); return; }
+      if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || e.altKey || e.shiftKey) return;   // Alt+Shift+↑/↓ moves the tab instead
+      const items = [...nav.querySelectorAll(".mode-switch > button:not([hidden])")];
+      const i = items.indexOf(document.activeElement);
+      if (i < 0) return;
+      e.preventDefault();
+      items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
+    });
+    new MutationObserver(syncNavCurrent).observe(nav, { subtree: true, attributes: true, attributeFilter: ["aria-pressed", "hidden"] });
+    syncNavCurrent();
+    setNav(false);
+  }
+
   function setMode(mode, persist = true) {
-    if (!["reader", "dashboard", "library", "accounts", "podcasts", "repos", "resources", "threatmap"].includes(mode)) mode = "reader";
+    if (!["reader", "dashboard", "research", "library", "accounts", "podcasts", "repos", "resources", "threatmap"].includes(mode)) mode = "reader";
     const app = $("#app");
     app.classList.toggle("mode-dashboard", mode === "dashboard");
+    app.classList.toggle("mode-research", mode === "research");
     app.classList.toggle("mode-library", mode === "library");
     app.classList.toggle("mode-accounts", mode === "accounts");
     app.classList.toggle("mode-podcasts", mode === "podcasts");
@@ -2278,6 +2415,7 @@ curl -X POST -H "Authorization: Bearer $FW_TOKEN" -H "Content-Type: application/
     app.classList.toggle("mode-resources", mode === "resources");
     app.classList.toggle("mode-threatmap", mode === "threatmap");
     $("#dashboardView").hidden = mode !== "dashboard";
+    if ($("#researchView")) $("#researchView").hidden = mode !== "research";
     $("#libraryView").hidden = mode !== "library";
     $("#accountsView").hidden = mode !== "accounts";
     $("#podcastsView").hidden = mode !== "podcasts";
@@ -2310,10 +2448,13 @@ curl -X POST -H "Authorization: Bearer $FW_TOKEN" -H "Content-Type: application/
     if (acc) { if (mode === "accounts") acc.show(); else acc.hide(); }
     $("#modeReader").setAttribute("aria-pressed", String(mode === "reader"));
     $("#modeDash").setAttribute("aria-pressed", String(mode === "dashboard"));
+    if ($("#modeResearch")) $("#modeResearch").setAttribute("aria-pressed", String(mode === "research"));
+    const research = window.FW && window.FW.research;
+    if (research) { if (mode === "research") research.show(); else research.hide(); }
     const board = window.FW && window.FW.dashboard;
     if (board) { if (mode === "dashboard") board.show(); else board.hide(); }
     // a short fade on the view that appears (no flash of an empty page while it refreshes in place)
-    const shown = { dashboard: "#dashboardView", library: "#libraryView", accounts: "#accountsView", podcasts: "#podcastsView", repos: "#reposView", resources: "#resourcesView", threatmap: "#threatmapView" }[mode];
+    const shown = { dashboard: "#dashboardView", research: "#researchView", library: "#libraryView", accounts: "#accountsView", podcasts: "#podcastsView", repos: "#reposView", resources: "#resourcesView", threatmap: "#threatmapView" }[mode];
     const fadeEls = shown ? [$(shown)] : [$(".sidebar"), $(".list-pane"), $("#reader")];
     for (const el of fadeEls) { if (!el) continue; el.classList.remove("view-fade"); void el.offsetWidth; el.classList.add("view-fade"); }
     if (persist && state.settings.ui_mode !== mode) {
@@ -2534,6 +2675,7 @@ curl -X POST -H "Authorization: Bearer $FW_TOKEN" -H "Content-Type: application/
     $("#modeRepos").addEventListener("click", () => setMode("repos"));
     $("#modeResources").addEventListener("click", () => setMode("resources"));
     $("#modeThreatmap").addEventListener("click", () => setMode("threatmap"));
+    if ($("#modeResearch")) $("#modeResearch").addEventListener("click", () => setMode("research"));
     $("#search").addEventListener("input", (e) => {
       if (currentMode() !== "reader") setMode("reader");
       clearTimeout(searchTimer);
@@ -2581,6 +2723,7 @@ curl -X POST -H "Authorization: Bearer $FW_TOKEN" -H "Content-Type: application/
     });
     $("#settingsBtn").addEventListener("click", () => openSettings("general"));
     $("#menuBtn").addEventListener("click", toggleSidebar);
+    setupNav();
     window.matchMedia("(max-width: 860px)").addEventListener("change", syncSidebarButton);
     $("#addFeedForm").addEventListener("submit", submitAddFeed);
     for (const btn of document.querySelectorAll("[data-close]")) {
@@ -2599,6 +2742,8 @@ curl -X POST -H "Authorization: Bearer $FW_TOKEN" -H "Content-Type: application/
         if (e.key === "Escape" && tag === "input" && e.target.id === "search") e.target.blur();
         return;
       }
+      if (e.key === "t") { setNav(!navIsOpen()); return; }
+      if (e.key === "Escape" && navIsOpen()) { setNav(false, true); return; }
       if (e.key === "d") { setMode(currentMode() === "dashboard" ? "reader" : "dashboard"); return; }
       if (e.key === "[" && currentMode() === "reader") { toggleSidebar(); return; }
       if (currentMode() !== "reader") {

@@ -774,3 +774,35 @@ def test_remove_a_repo_from_repos(authed):
 
 def _ids_any(headers, client):
     return client.get("/api/v1/repos?limit=1", headers=headers).json()["items"][0]["id"]
+
+
+def test_repo_folders_merge_into_resources_folders_and_keep_repos(authed):
+    """2026-11-30: one folder system. Repos only in a Repos folder go into the Resources folder of the same name (made at
+    the top level if missing), count as placed by you, show it on their row, and survive removing their source."""
+    from app.db import _merge_repo_folders
+    follow(authed, "https://github.com/acme", [])
+    ids = _ids(authed)
+    red = authed.post("/api/v1/repos/folders", json={"name": "Red team"}).json()["id"]
+    lab = authed.post("/api/v1/repos/folders", json={"name": "Lab"}).json()["id"]
+    authed.post(f"/api/v1/repos/folders/{red}/items", json={"repo_ids": [ids["acme/old-tool"], ids["acme/forked"]]})
+    authed.post(f"/api/v1/repos/folders/{lab}/items", json={"repo_ids": [ids["acme/proxmox-scripts"]]})
+    with get_db() as db:
+        mine = db.execute("INSERT INTO resource_folders (parent_id, name, position, created_at) VALUES (NULL, 'red TEAM', 1, 0)").lastrowid
+        db.execute("DELETE FROM sync_state WHERE key = 'repo_folders_merged'")
+        _merge_repo_folders(db)
+        placed = {r[0]: r[1] for r in db.execute("SELECT x.full_name, f.name FROM resource_folder_repos x JOIN resource_folders f ON f.id = x.folder_id")}
+        kept = {r[0] for r in db.execute("SELECT full_name FROM resource_repo_meta WHERE keep = 1")}
+        assert db.execute("SELECT parent_id FROM resource_folders WHERE name = 'Lab'").fetchone()[0] is None   # made at the top
+        _merge_repo_folders(db)                                                                                  # nothing twice
+        assert db.execute("SELECT COUNT(*) FROM resource_folder_repos").fetchone()[0] == 3
+    assert placed == {"acme/old-tool": "red TEAM", "acme/forked": "red TEAM", "acme/proxmox-scripts": "Lab"} and len(kept) == 3
+    row = [i for i in authed.get("/api/v1/repos").json()["items"] if i["full_name"] == "acme/old-tool"][0]
+    assert row["res_folders"] == [{"id": mine, "name": "red TEAM"}]
+    # a Resources folder alone keeps a repo when its source goes (the old Repos folders emptied to prove it)
+    with get_db() as db:
+        db.execute("DELETE FROM repo_folder_items")
+        db.execute("DELETE FROM resource_folder_repos WHERE full_name != 'acme/old-tool'")
+    sid = authed.get("/api/v1/repos/meta").json()["sources"][0]["id"]
+    assert authed.get(f"/api/v1/repos/sources/{sid}/only").json()["only_here_in_folders"] == 1
+    r = authed.delete(f"/api/v1/repos/sources/{sid}").json()
+    assert r["kept_in_folders"] == 1 and [i["full_name"] for i in authed.get("/api/v1/repos").json()["items"]] == ["acme/old-tool"]

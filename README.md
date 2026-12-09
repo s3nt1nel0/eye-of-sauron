@@ -50,7 +50,9 @@ you run yourself. It reads public sources only, keeps everything in a single SQL
   and tabs in the order you like.
 - Works with native RSS apps (Reeder, NetNewsWire, Read You, FocusReader, …) through a Google Reader-compatible API.
 - OPML import / export that keeps article feeds, podcasts, YouTube channels and accounts in their own tabs.
-- Works on phones, tablets and desktops, upright or sideways (swipeable tabs, ☰ Filters, finger-sized controls).
+- Works on phones, tablets and desktops, upright or sideways: every tab sits in a **☰ side menu** (key `t`), with
+  ☰ Filters and finger-sized controls.
+- **CVE chips on every article:** the CVEs it names, coloured by severity, 🔥 when actively exploited (CISA KEV).
 - **One-command updates** for Docker installs: `./deploy/update.sh` backs up, updates and rolls back if anything fails.
 
 **Threat intelligence**
@@ -61,7 +63,13 @@ you run yourself. It reads public sources only, keeps everything in a single SQL
   joined into one actor (APT28 = Fancy Bear = Forest Blizzard). Filter articles, videos and podcasts by actor.
 - **MITRE ATT&CK and ATLAS**: tactics, techniques and sub-techniques recognised in every article; collections per tactic
   that follow MITRE's current matrices; a heat-map matrix; ATT&CK Navigator export.
-- **CVE tracking** from NVD, CISA KEV and MITRE CWE: severity, exploited-in-the-wild, edge devices, OWASP classes, vendors.
+- **CVE tracking** from the official CVE List (new CVEs within minutes), NVD, CISA KEV and Vulnrichment, FIRST EPSS,
+  MITRE CWE / CAPEC and CISA advisories: every score with who gave it, exploited-in-the-wild, edge devices, OWASP
+  classes, vendors, IT / OT / IoT / cloud relevance.
+- **🔬 Research:** follow the links CVE ↔ weakness (CWE) ↔ attack pattern (CAPEC) ↔ ATT&CK technique ↔ threat actor ↔
+  vendor, with KEV, EPSS and CVSS v3 / v4 on every row; CWE Top 25 / OWASP lists, CWE and CAPEC trees and full write-ups,
+  the **🛡 MITRE D3FEND** matrix of defences, the **GitHub Advisory Database** (package flaws and malware), a 🔎 CVE
+  explorer and a 🎭 threat-actor directory.
 - **Dashboards** (threat landscape, ransomware, APT activity, AI-powered threats, OT/ICS, CVEs) and a **threat map**.
 - **Related videos and podcasts** for any article, technique or threat actor.
 

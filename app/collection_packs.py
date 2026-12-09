@@ -249,6 +249,13 @@ ATTACK_TACTICS = [
     "Command and Control", "Exfiltration", "Impact",
 ]
 ATTACK: list[CollectionSpec] = [{"name": f"ATT&CK: {tactic}", "color": "#475569", "rules": []} for tactic in ATTACK_TACTICS]
+# The ATT&CK for ICS matrix (12 tactics, as on attack.mitre.org/matrices/ics). Filed from ICS techniques, only for articles
+# about OT / industrial systems (app/ttp_filing.py).
+ATTACK_ICS_TACTICS = [
+    "Initial Access", "Execution", "Persistence", "Privilege Escalation", "Evasion", "Discovery", "Lateral Movement",
+    "Collection", "Command and Control", "Inhibit Response Function", "Impair Process Control", "Impact",
+]
+ATTACK_ICS: list[CollectionSpec] = [{"name": f"ATT&CK for ICS: {tactic}", "color": "#b45309", "rules": []} for tactic in ATTACK_ICS_TACTICS]
 
 # MITRE ATLAS (attacks on and with AI systems). Everyday terms per technique: (a note of the tactics it serves, the
 # terms). The terms are aliases of the technique in the ATLAS watchlist; official names and IDs are added by
@@ -455,6 +462,11 @@ PACKS: list[Pack] = [
      "description": "One collection per tactic of the ATT&CK Enterprise matrix, from Reconnaissance to Impact. An article is "
                     "filed under a tactic when it names one of that tactic's techniques or sub-techniques.",
      "collections": ATTACK},
+    {"slug": "attack-ics", "title": "MITRE ATT&CK for ICS tactics",
+     "description": "One collection per tactic of the ATT&CK for ICS matrix, from Initial Access to Impact (Inhibit Response "
+                    "Function, Impair Process Control...). An article about OT / industrial systems is filed under a tactic "
+                    "when it names one of that tactic's ICS techniques.",
+     "collections": ATTACK_ICS},
     {"slug": "atlas", "title": "MITRE ATLAS tactics (AI)",
      "description": "One collection per MITRE ATLAS tactic - attacks on and with AI systems (prompt injection, model "
                     "poisoning, jailbreaks, deepfakes...), matched on AI-specific technique names and everyday terms.",

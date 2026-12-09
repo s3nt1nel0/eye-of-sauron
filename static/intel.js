@@ -97,7 +97,7 @@
     };
     show("entity",
       head(p.name, `${p.watchlist.name}${p.first_seen ? ` · first seen ${new Date(p.first_seen * 1000).toLocaleDateString()} · last ${relTime(p.last_seen)}` : " · not mentioned yet"}`,
-        fromMatrix ? h("button", { type: "button", class: "btn small", text: "← Matrix", title: `Back to the ${fromMatrix === "atlas" ? "ATLAS" : "ATT&CK"} matrix`,
+        fromMatrix ? h("button", { type: "button", class: "btn small", text: "← Matrix", title: `Back to the ${fromMatrix === "atlas" ? "ATLAS" : fromMatrix === "ics" ? "ATT&CK for ICS" : "ATT&CK"} matrix`,
           onclick: () => matrix(fromMatrix) }) : null,
         trail.length > 1 ? h("button", { type: "button", class: "btn small", text: "← Back", title: "Back to the previous page", onclick: () => { trail.pop(); entityPage(trail[trail.length - 1], true); } }) : null,
         periodSelect(() => entityPage(p.id, true)),
@@ -107,10 +107,15 @@
         p.actor ? h("div", { class: "intel-line actor-facts" }, h("span", { class: "chip sub-chip", text: `🎭 Threat actor${p.actor.kind && KIND_TEXT[p.actor.kind] ? ` · ${KIND_TEXT[p.actor.kind]}` : ""}` }),
           p.actor.country ? h("span", { class: "chip sub-chip", title: "Country the catalogue links it to", text: `${FLAG(p.actor.country)} ${p.actor.country}` }) : null,
           (p.actor.sources || []).length ? h("span", { class: "muted small", text: `Sources: ${p.actor.sources.join(", ")}` }) : null,
-          p.actor.members > 1 ? h("span", { class: "muted small", title: "The numbers on this page count mentions under any of its names", text: ` · counts ${p.actor.members} lists' entries as one actor` }) : null) : null,
+          p.actor.members > 1 ? h("span", { class: "muted small", title: "The numbers on this page count mentions under any of its names", text: ` · counts ${p.actor.members} lists' entries as one actor` }) : null,
+          FW.actors && FW.explorer && FW.explorer.available() ? h("button", { type: "button", class: "btn small", title: "📊 Dashboards → 🎭 Actors: its ATT&CK techniques, malware, targets, CVEs and look-alike groups",
+            text: "🎭 Actor page", onclick: () => { close(); FW.actors.open(p.actor.id); } }) : null) : null,
         p.actor && (p.actor.also || []).length ? h("div", { class: "intel-line muted small", title: "Every name the sources give this actor", text: `Also known as (${p.actor.also.length}): ${p.actor.also.join(" · ")}` }) : null,
-        m && m.kind === "technique" && m.tactics.length ? h("div", { class: "intel-line" }, h("span", { class: "muted", text: "Tactics: " }), m.tactics.join(", ")) : null,
-        m && m.kind === "technique" && m.parent ? h("div", { class: "intel-line" }, h("span", { class: "muted", text: "Sub-technique of: " }),
+        m && m.kind === "technique" && m.path && FW.attackPath ? FW.attackPath(m.path, {
+          onNode: (n) => (n.entity_id ? entityPage(n.entity_id) : FW.research && FW.research.available() && /^T\d/.test(n.id) ? (close(), FW.research.open("technique", n.id))
+            : window.open(safeUrl(n.url) || "about:blank", "_blank", "noopener,noreferrer")) }) : null,
+        m && m.kind === "technique" && !m.path && m.tactics.length ? h("div", { class: "intel-line" }, h("span", { class: "muted", text: "Tactics: " }), m.tactics.join(", ")) : null,
+        m && m.kind === "technique" && !m.path && m.parent ? h("div", { class: "intel-line" }, h("span", { class: "muted", text: "Sub-technique of: " }),
           m.parent.entity_id ? entityChip({ id: m.parent.entity_id, name: `${m.parent.id} ${m.parent.name}` }) : `${m.parent.id} ${m.parent.name}`) : null,
         m && m.kind === "tactic" ? h("p", { class: "intel-desc muted", text: "A tactic: the articles counted here name the tactic itself. Articles that name one of its techniques are in its collection in the sidebar." }) : null,
         h("div", { class: "intel-tiles" }, KINDS.map(([k, label, ico]) => h("div", { class: `intel-tile${p.totals[k] ? "" : " zero"}` },
@@ -183,7 +188,7 @@ ${s.n ? `${plural(s.n, "mention")} name this sub-technique, ${periodText(p.days)
   }
 
   async function matrix(fw) {
-    fw = fw === "atlas" ? "atlas" : "attack";
+    fw = fw === "atlas" || fw === "ics" ? fw : "attack";
     const days = periodDays();
     const data = await guarded(() => api("GET", `/attack/matrix?framework=${fw}&days=${days}`));
     if (!data) return;
@@ -194,9 +199,9 @@ ${s.n ? `${plural(s.n, "mention")} name this sub-technique, ${periodText(p.days)
       title: `${t.id}  ${t.name}\n${plural(t.n, "article")} - click for its page`, disabled: !t.entity_id,
       onclick: () => { fromMatrix = fw; entityPage(t.entity_id); } }, h("span", { class: "mx-name", text: t.name }), t.n ? h("span", { class: "mx-n", text: t.n.toLocaleString() }) : null);
     show("matrix",
-      head(`${fw === "atlas" ? "MITRE ATLAS" : "MITRE ATT&CK"} technique matrix`,
+      head(`${fw === "atlas" ? "MITRE ATLAS" : fw === "ics" ? "MITRE ATT&CK for ICS" : "MITRE ATT&CK"} technique matrix`,
         `${plural(named, "technique")} named in your articles, ${periodText(data.days)}${data.version ? ` · release ${data.version}` : ""}`,
-        h("div", { class: "seg" }, [["attack", "ATT&CK"], ["atlas", "ATLAS"]].map(([k, l]) => h("button", { type: "button", class: `btn small${k === fw ? " primary" : ""}`,
+        h("div", { class: "seg" }, [["attack", "ATT&CK"], ["ics", "ICS"], ["atlas", "ATLAS"]].map(([k, l]) => h("button", { type: "button", class: `btn small${k === fw ? " primary" : ""}`,
           "aria-pressed": String(k === fw), text: l, onclick: () => matrix(k) }))),
         period,
         h("label", { class: "mx-check", title: "Also show techniques that no article names" },

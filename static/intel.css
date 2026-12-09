@@ -12,6 +12,15 @@
 .story-row.current { background: var(--selected); }
 .story-meta { display: block; font-size: .85em; color: var(--muted); }
 .story-tools { display: flex; gap: 8px; align-items: center; padding: 2px 6px; font-size: .8em; }
+/* reader: the same story from other sources */
+.story-reader { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 8px 0 4px; min-width: 0; }
+.story-reader .ttp-label { font-size: .72em; color: var(--muted); margin-right: 2px; }
+.chip.story-chip { font: inherit; font-size: .72em; cursor: pointer; border-radius: 5px; --chip: #0ea5e9; max-width: 100%; gap: 6px; }
+.chip.story-chip:hover, .chip.story-chip:focus-visible { background: color-mix(in srgb, var(--chip) 34%, transparent); }
+.chip.story-chip .story-chip-src { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 22ch; }
+.chip.story-chip .story-chip-time { color: var(--muted); white-space: nowrap; }
+.chip.story-chip.read .story-chip-src { color: var(--muted); }
+.chip.story-chip.more, .chip.story-chip.mark { --chip: #64748b; border-style: dashed; }
 .article-item .item-folds { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
 .article-item .item-folds > * { margin-top: 4px; }
 .article-item .item-folds > .open { flex-basis: 100%; }

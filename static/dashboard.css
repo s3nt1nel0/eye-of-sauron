@@ -203,6 +203,11 @@ table.data .num { text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 860px) {
   .mode-switch span { display: none; }
   .dashboard-view { padding: 0 10px 30px; }
+  /* one swipeable row of dashboard tabs instead of a squeezed column */
+  .dash-tabs { flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; padding-bottom: 2px; }
+  .dash-tabs button { white-space: nowrap; flex: 0 0 auto; }
+  .dash-tools { flex: 1 1 100%; }
+  .dash-tools .new-dash { flex: 1 1 160px; min-width: 0; }
   .widget, .widget.wide { flex-basis: 100%; }
   .wf-row { grid-template-columns: 1fr; gap: 4px; }
   .wl-layout { grid-template-columns: 1fr; }

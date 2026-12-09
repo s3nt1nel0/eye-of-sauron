@@ -24,6 +24,8 @@ from app.api import podcasts as podcasts_api
 from app.api import extras as extras_api
 from app.api import repos as repos_api
 from app.api import resources as resources_api
+from app.api import dashviews as dashviews_api
+from app.api import research as research_api
 from app.config import get_settings
 from app.db import init_db
 from app.scheduler import scheduler
@@ -348,6 +350,26 @@ def _reddit_subreddits_follow_new_posts(db) -> None:
                "AND NOT EXISTS (SELECT 1 FROM feeds g WHERE g.url = feeds.url || '?limit=100')")
 
 
+REDDIT_PAUSED = "Paused: Reddit switched off its public feeds (Nov 2026). Saved posts stay."
+
+
+def _pause_reddit_feeds(db) -> int:
+    """Reddit's public feeds answer "Not Found" since 13-17 Nov 2026 (social_posts.REDDIT_OFF): pause the subreddit /
+    Reddit user accounts once, with a plain reason, instead of asking Reddit every 30 minutes. Their posts stay. Done
+    once, so an account you switch back on yourself (⚙ Settings) is left alone. Plain Articles feeds are not touched."""
+    from app import social_posts
+
+    if not social_posts.REDDIT_OFF or db.execute("SELECT 1 FROM sync_state WHERE key = 'reddit_feeds_paused_v1'").fetchone():
+        return 0
+    n = db.execute("UPDATE feeds SET enabled = 0, last_error = ?, error_count = MAX(error_count, 1), next_fetch = NULL "
+                   "WHERE social_platform = 'reddit' AND enabled = 1 AND url LIKE 'https://www.reddit.com/%' "
+                   "AND url LIKE '%.rss%'", (REDDIT_PAUSED,)).rowcount
+    db.execute("INSERT OR REPLACE INTO sync_state (key, value) VALUES ('reddit_feeds_paused_v1', ?)", (str(n),))
+    if n:
+        log.info("Reddit switched off its public feeds: paused %d subreddit / Reddit user account(s)", n)
+    return n
+
+
 def _name_untitled_youtube_feeds(db) -> None:
     """YouTube channels added while YouTube's feed was down kept their feed URL as their name: use the channel name
     their videos carry (names you set yourself are left alone)."""
@@ -439,8 +461,10 @@ async def lifespan(_: FastAPI):
     yield
     scheduler.stop()
     from app.cve_sync import cve_sync
+    from app.vuln_sync import vuln_sync
 
     cve_sync.stop()
+    vuln_sync.stop()
 
 
 def create_app() -> FastAPI:
@@ -464,6 +488,7 @@ def create_app() -> FastAPI:
         _adopt_youtube_feeds(db)
         _name_untitled_youtube_feeds(db)
         _reddit_subreddits_follow_new_posts(db)
+        _pause_reddit_feeds(db)
         seeded = topics.seed_builtin(db)
         upgraded = topics.upgrade_builtin(db)
         github.classify(db)        # repos too (name + description + GitHub topics)
@@ -498,7 +523,8 @@ def create_app() -> FastAPI:
     app.add_middleware(SecurityHeadersMiddleware)
 
     for router in (accounts_api.router, podcasts_api.router, attack.router, auth.router, content.router, automation.router, insights.router, cves.router, history.router, scrape.router, greader.admin_router,
-                   sources_api.router, library.router, ai_api.router, extras_api.router, repos_api.router, resources_api.router):
+                   sources_api.router, library.router, ai_api.router, extras_api.router, repos_api.router, resources_api.router, dashviews_api.router,
+                   research_api.router):
         app.include_router(router, prefix="/api/v1")
     # Google Reader-compatible API for native RSS apps (FreshRSS-style path and a short alias).
     app.include_router(greader.build_router("/api/greader.php"))
