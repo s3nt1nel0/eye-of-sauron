@@ -33,7 +33,7 @@ from urllib.parse import urlencode
 
 from defusedxml import ElementTree as SafeET
 
-from app import app_settings, cve_classify, netguard, sync_runs
+from app import app_settings, cpe, cve_classify, netguard, sync_runs
 from app.config import get_settings
 from app.db import get_db, now
 
@@ -223,7 +223,7 @@ def parse_nvd(item: dict) -> dict | None:
         "kev": 1 if kev_added else 0, "kev_added": kev_added, "kev_due": _ts(cve.get("cisaActionDue")),
         "kev_name": _text(cve.get("cisaVulnerabilityName"), 300) or None,
         "exploitation": exploitation, "refs": json.dumps(refs), "cwes": cwes, "products": _products(cve),
-        "nvd_scores": nvd_scores,
+        "nvd_scores": nvd_scores, "cpes": cpe.nvd_rows(cve),
     }
 
 
@@ -256,6 +256,7 @@ def upsert(db, records: Iterable[dict], source: str = "nvd") -> list[str]:
             db.executemany(
                 "INSERT OR IGNORE INTO cve_products (cve_id, vendor_key, product_key, vendor_label, product_label) VALUES (?,?,?,?,?)",
                 [(r["id"], vk, pk, vl, pl) for (vk, pk), (vl, pl) in r["products"].items()])
+            cpe.replace(db, r["id"], "nvd", r.get("cpes") or [])
             cvelist.refresh_best(db, r["id"])
             ids.append(r["id"])
             continue
@@ -288,6 +289,8 @@ def upsert(db, records: Iterable[dict], source: str = "nvd") -> list[str]:
         db.executemany(
             "INSERT OR IGNORE INTO cve_products (cve_id, vendor_key, product_key, vendor_label, product_label) VALUES (?,?,?,?,?)",
             [(r["id"], vk, pk, vl, pl) for (vk, pk), (vl, pl) in r["products"].items()])
+        if source == "nvd":
+            cpe.replace(db, r["id"], "nvd", r.get("cpes") or [])
         ids.append(r["id"])
     return ids
 
@@ -627,6 +630,14 @@ class CveSync:
                     run.items = self._sync_nvd_history(client, prefs["cve_backfill_days"], errors)
                     for e in errors[before:]:
                         run.fail(e)
+            with get_db() as db:
+                cpe_due = bool(get_state(db, "nvd_history_done")) and not get_state(db, "nvd_cpe_done")
+            if cpe_due and not self._stop.is_set():
+                with sync_runs.run("cpe-refill") as run:
+                    before = len(errors)
+                    run.items = self._refill_nvd_cpes(client, errors)
+                    for e in errors[before:]:
+                        run.fail(e)
             if force or now() - kev_at >= KEV_INTERVAL:
                 self._set(phase="CISA KEV")
                 with sync_runs.run("kev") as run:
@@ -682,10 +693,40 @@ class CveSync:
                     set_state(db, "nvd_history_cursor", b.isoformat())
             with get_db() as db:
                 set_state(db, "nvd_history_done", str(now()))
+                set_state(db, "nvd_cpe_done", str(now()))      # the history read stored the CPEs too
             log.info("NVD history read done (%d records this run)", stored)
         except SyncError as exc:
             errors.append(f"NVD history: {exc}")
             log.warning("NVD history: %s (stored %d before the error)", exc, stored)
+        return stored
+
+    def _refill_nvd_cpes(self, client: NvdClient, errors: list[str]) -> int:
+        """Once (2026-12-10): NVD's CPEs for CVEs stored before ``cve_cpes`` existed. Same windows as the history read
+        (resumable, ``nvd_cpe_cursor``), but only ``cve_cpes`` is written: no other field, no classification, no alerts."""
+        with get_db() as db:
+            cursor = get_state(db, "nvd_cpe_cursor")
+        start = datetime.fromisoformat(cursor) if cursor else HISTORY_START
+        end = datetime.now(timezone.utc)
+        stored = 0
+        try:
+            for a, b in _windows(start, end):
+                if self._stop.is_set():
+                    return stored
+                self._set(phase=f"NVD CPEs {a:%Y-%m-%d} → {b:%Y-%m-%d}")
+                for batch in client.iterate({"pubStartDate": _iso(a), "pubEndDate": _iso(b)}, self._stop,
+                                            lambda d, t: self._set(done=d, total=t), page_size=HISTORY_PAGE_SIZE):
+                    with get_db() as db:
+                        stored += cpe.replace_existing(db, [(r["id"], "nvd", r.get("cpes") or []) for r in batch])
+                if self._stop.is_set():
+                    return stored
+                with get_db() as db:
+                    set_state(db, "nvd_cpe_cursor", b.isoformat())
+            with get_db() as db:
+                set_state(db, "nvd_cpe_done", str(now()))
+            log.info("NVD CPE refill done (%d CVEs this run)", stored)
+        except SyncError as exc:
+            errors.append(f"NVD CPEs: {exc}")
+            log.warning("NVD CPE refill: %s (stored %d before the error)", exc, stored)
         return stored
 
     def _sync_nvd(self, client: NvdClient, backfill_days: int, errors: list[str]) -> int:

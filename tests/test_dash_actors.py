@@ -127,7 +127,7 @@ def test_actor_page(actors):
     assert p["profile_count"] == 3
     assert p["similar"][0]["attack_id"] == "G8888" and p["similar"][0]["shared"] == 3 and p["similar"][0]["id"] == ids["other"]
     assert [x["id"] for x in p["cves"]] == ["CVE-2026-1000"] and p["cves"][0]["known"] and p["cves"][0]["kev"] == 1 and p["cves_from"] == "text"
-    assert p["cve_links"] is None and p["advisories"] is None  # the Articles chat's tables have no rows yet
+    assert p["cve_links"] is None and p["advisories"] is None  # the tables have no rows yet
     assert p["software"] is None
 
 

@@ -192,6 +192,11 @@ Grouped collections, such as *ATT&CK: …*, appear under one heading in the side
 - **CWE / CAPEC / ATT&CK** link a flaw to the weakness behind it, how it's attacked and the attacker technique. Links
   from experts say *curated*; links worked out through the weakness say *derived*.
 - Each CVE also gets an **environment**: IT, OT/industrial, IoT or cloud.
+- **CPEs** (Common Platform Enumeration, the standard names of affected products) show in a table on each CVE's page.
+  Each row is one product, with its affected versions and who lists it (NVD, the publisher or CISA). Click a product to
+  see all its CVEs; **Its N CPEs** shows the full `cpe:2.3:…` names. Products that are only the platform a flaw runs *on
+  / with* sit under their own folded line. After updating to 1.6.1, older CVEs fill in over about an hour; until then
+  they say "No CPEs listed for this CVE yet".
 
 Turn it on in **Settings → CVE tracking**. Its **Sources** box shows when each source last ran, whether it worked, and
 has a **Run now** button.

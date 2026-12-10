@@ -3,7 +3,7 @@
 One actor = one cluster of watchlist entities (app/threat_actors.py joins APT28 / FANCY BEAR / Forest Blizzard into
 one). Everything here is read-only: MITRE's group profile (techniques, software), what the stored articles name next
 to the actor (malware, sectors, countries, techniques, other actors, CVEs), and the actor <-> CVE links once the
-Articles chat's `cve_actors` has rows. Values are always bound; only placeholder counts and fixed fragments are
+the `cve_actors` has rows. Values are always bound; only placeholder counts and fixed fragments are
 interpolated into SQL.
 """
 

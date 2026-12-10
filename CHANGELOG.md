@@ -5,6 +5,42 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.6.1] — 2026-12-10
+
+### Added
+- **A CVE's CPEs on its page.** Opening a CVE (🔎 CVEs, 🔬 Research, the dashboards) now shows a **CPEs (N)** table
+  under its description, one row per affected product:
+  - its name (the publisher's where the record has one) with a tag: *Application*, *Operating system* or *Hardware*.
+    Click it to list every CVE for that product;
+  - its affected versions in version order (6.0.2 before 6.0.10; ranges as "7.0.0 ≤ version < 7.0.14"; the first 40,
+    then "+ N more");
+  - **Its N CPEs** opens the full `cpe:2.3:…` names;
+  - who lists it: **NVD**, the **Publisher** (CNA) or **CISA** (Vulnrichment).
+  Vulnerable products come first. Products NVD lists only as the platform a flaw runs *on / with* are folded under
+  their own line.
+- **CPE names stored for every CVE** (new table `cve_cpes`): part, vendor, product, version, NVD's version ranges, whether
+  it's vulnerable and which source listed it. Before, only the vendor and product name were kept.
+  - Every CPE is checked: 13 fields, `cpe:2.3:` with part a / o / h, no placeholder vendors, at most 300 characters.
+  - At most 300 rows per CVE and source; vulnerable rows first.
+- **One-time CPE refill** for existing installs: CVEs already stored get their CPEs from the CVE List archive (about 15
+  minutes) and NVD (about 30–60 minutes). It resumes after a restart and shows as *CPE refill (one time)* under Sources.
+  New installs skip it. Expect the database to grow by about 0.4–0.6 GB.
+
+### Changed
+- 🔬 Research text on wide screens is 20% smaller than in 1.6.0 (98% from 1,600 px, 90% from 1,280 px). The matrices keep
+  their own ＋ Zoom in.
+
+### Security
+- No new outbound hosts: CPEs come from the NVD and CVE List downloads the app already makes.
+- Review standards for every change are now written down in [docs/admins/04_Security_design.md](docs/admins/04_Security_design.md):
+  OWASP Top 10 / API Top 10, CWE Top 25, NIST SSDF 1.1, OWASP secure coding with AI, WSTG 4.2, CIS Benchmarks, STRIDE,
+  OWASP cheat sheets and a secrets scan.
+
+### API and database
+- `GET /api/v1/dash/cves/{id}` (CVE detail) gains `cpes`: `null` while the table is missing, otherwise
+  `{groups, total, shown}` (at most 300 rows read).
+- New table `cve_cpes`, created on start; no change to existing tables.
+
 ## [1.6.0] — 2026-12-10
 
 ### Added

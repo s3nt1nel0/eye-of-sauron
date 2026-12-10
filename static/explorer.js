@@ -396,6 +396,41 @@
     try { show(detailContent(await api("GET", `/dash/cves/${encodeURIComponent(id)}`), true)); } catch (err) { show(h("p", { class: "error", text: err.message })); }
   }
 
+  /** The CVE's CPEs (NVD's configurations, the publisher's and CISA's), one row per product: its affected versions in
+   * version order, who lists it, and its full CPE strings on request. Full width under the CVE's header, above the two
+   * columns. Vulnerable products first; NVD's "running on / with" platforms folded apart. */
+  function cpeSection(cp, pickProduct) {
+    const HINT = "CPE (Common Platform Enumeration): the standard name of an affected product, cpe:2.3:part:vendor:product:version:update:…";
+    if (cp === undefined) return null;  // an older server
+    const head = (n) => h("h4", { title: HINT, text: n === undefined ? "CPEs" : `CPEs (${num(n)})` });
+    if (cp === null || !cp.total || !cp.groups) return h("section", { class: "cvd-sec cvd-cpes" }, head(),
+      cp === null ? pending("Each CVE's CPEs come with the new CVE data (from NVD and the CVE List).") : h("p", { class: "muted small", text: "No CPEs listed for this CVE yet." }));
+    const SRC = { nvd: ["NVD", "NVD's analysis (configurations)"], cna: ["Publisher", "The CVE publisher's own record (CNA)"], adp: ["CISA", "CISA's Vulnrichment (ADP) record"] };
+    const VFIRST = 40;
+    const versions = (g) => {
+      const box = h("div", { class: "cpe-vers" }, g.versions.slice(0, VFIRST).map((v) => h("span", { class: "cpe-ver", text: v })));
+      if (g.versions.length > VFIRST) box.append(h("button", { type: "button", class: "link-btn small", text: `+ ${num(g.versions.length - VFIRST)} more`,
+        onclick: (e) => { e.currentTarget.replaceWith(...g.versions.slice(VFIRST).map((v) => h("span", { class: "cpe-ver", text: v }))); } }));
+      return box;
+    };
+    const row = (g) => h("tr", { class: g.vulnerable ? "" : "muted" },
+      h("td", null, h("button", { type: "button", class: "link-btn cpe-prod", title: "Show every CVE for this product", text: `${g.vendor_label} ${g.product_label}`,
+        onclick: () => pickProduct({ vendor_key: g.vendor_key, product_key: g.product_key, vendor_label: g.vendor_label, product_label: g.product_label }) }),
+        h("span", { class: `cvd-pill cpe-part part-${g.part}`, text: g.part_label })),
+      h("td", null, versions(g),
+        h("details", { class: "cpe-strs" }, h("summary", { text: `${g.cpes.length === 1 ? "Its CPE" : `Its ${num(g.cpes.length)} CPEs`}` }),
+          h("div", { class: "cpe-strlist" }, g.cpes.map((x) => h("code", { class: "cpe-str", text: x }))))),
+      h("td", null, h("div", { class: "cpe-src" }, g.sources.map((s) => h("span", { class: "cvd-pill", title: (SRC[s] || [])[1] || "", text: (SRC[s] || [s])[0] })))));
+    const table = (groups) => h("div", { class: "cpe-wrap" }, h("table", { class: "data cpe-table" },
+      h("thead", null, h("tr", null, ["Product", "Affected versions", "Listed by"].map((t) => h("th", { text: t })))), h("tbody", null, groups.map(row))));
+    const vul = cp.groups.filter((g) => g.vulnerable), env = cp.groups.filter((g) => !g.vulnerable);
+    return h("section", { class: "cvd-sec cvd-cpes" }, head(cp.total),
+      vul.length ? table(vul) : h("p", { class: "muted small", text: "None marked vulnerable." }),
+      env.length ? h("details", { class: "cpe-env" }, h("summary", { class: "small", text: `Only when running on / with (${plural(env.length, "product")})` }),
+        h("p", { class: "muted small", text: "NVD lists these as the platform the vulnerable product runs on or with; they are not vulnerable themselves." }), table(env)) : null,
+      cp.total > cp.shown ? h("p", { class: "muted small", text: `The first ${num(cp.shown)} of ${num(cp.total)} CPEs are shown.` }) : null);
+  }
+
   function section(title, ...body) {
     return h("section", { class: "cvd-sec" }, h("h4", { text: title }), body);
   }
@@ -447,6 +482,8 @@
       c.products.length ? h("div", { class: "chips" }, c.products.slice(0, 60).map((p) => h("button", { type: "button", class: "kw cvx-chip", title: "Show every CVE for this product",
         text: `${p.vendor_label} ${p.product_label}`, onclick: () => pickProduct(p) }))) : h("p", { class: "muted small", text: "No affected products listed yet." }));
 
+    const cpes = cpeSection(c.cpes, pickProduct);
+
     const chain = section("Weakness → attack pattern → technique",
       h("div", { class: "cvd-chain" },
         h("div", null, h("div", { class: "muted small", text: "Weakness (CWE)" }),
@@ -488,7 +525,7 @@
     const refs = c.refs.length ? h("details", { class: "cvd-sec cvd-refs" }, h("summary", { text: `References (${c.refs.length})` }),
       h("ul", { class: "small" }, c.refs.map((r) => h("li", null, link(r, r))))) : null;
 
-    return h("div", { class: `cvd${compact ? " compact" : ""}` }, head,
+    return h("div", { class: `cvd${compact ? " compact" : ""}` }, head, cpes,
       h("div", { class: "cvd-grid" }, h("div", { class: "cvd-col" }, scores, exploitation, env, chain), h("div", { class: "cvd-col" }, affected, actors, advisories, articles)), refs);
   }
 

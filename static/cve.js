@@ -151,7 +151,7 @@
 
   // ===================================================================== sources (CVE List, EPSS, CAPEC, CTID, CISA advisories)
   const SOURCE_NAMES = { cvelist: "CVE List (changes)", "cvelist-backfill": "CVE List (full download)", nvd: "NVD", kev: "CISA KEV",
-    cwe: "MITRE CWE", epss: "FIRST EPSS", capec: "MITRE CAPEC", ctid: "CTID ATT&CK mappings", attack: "MITRE ATT&CK", "advisories:CISA": "CISA advisories", d3fend: "MITRE D3FEND", ghsa: "GitHub Advisory Database" };
+    cwe: "MITRE CWE", epss: "FIRST EPSS", capec: "MITRE CAPEC", ctid: "CTID ATT&CK mappings", attack: "MITRE ATT&CK", "advisories:CISA": "CISA advisories", d3fend: "MITRE D3FEND", ghsa: "GitHub Advisory Database", "cpe-refill": "CPE refill (one time)" };
   const RUNNABLE = { cvelist: "cvelist", epss: "epss", capec: "capec", ctid: "ctid", "advisories:CISA": "advisories", d3fend: "d3fend", ghsa: "ghsa" };
   /** "Reviewed: npm 8,279 · pip 7,019 …" per advisory type, from /cves/sources ghsa_ecosystems. */
   const ghsaEcosystems = (rows) => ["reviewed", "malware"].map((t) => {

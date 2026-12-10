@@ -15,7 +15,7 @@ from app.db import get_db, now
 log = logging.getLogger("eos.sync_runs")
 
 KEEP = 200
-SOURCES = ("cvelist", "cvelist-backfill", "nvd", "epss", "kev", "cwe", "capec", "attack", "ctid", "d3fend", "ghsa")
+SOURCES = ("cvelist", "cvelist-backfill", "nvd", "epss", "kev", "cwe", "capec", "attack", "ctid", "d3fend", "ghsa", "cpe-refill")
 
 
 class Run:

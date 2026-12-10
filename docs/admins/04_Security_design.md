@@ -410,6 +410,37 @@ This is a self-hosted personal project; open an issue or contact the maintainer 
   text and length-capped. The daily AI request limit applies.
 
 
+## Review standards for every change
+
+Every round of new code or improvement gets a pentest and a check for vulnerabilities and misconfigurations against:
+
+| Standard | What it covers here |
+|---|---|
+| OWASP Top 10 (and OWASP API Security Top 10 2023) | access control, injection, SSRF, misconfiguration, auth, vulnerable components |
+| MITRE CWE Top 25, plus any CWE the change touches | XSS (CWE-79), SQLi (89), CSRF (352), path traversal (22), SSRF (918), authorization (862/863), resource limits (400/770) |
+| NIST SSDF 1.1 (SP 800-218) | PW.4–PW.9 (vetted libraries, secure coding, review, tests, secure defaults), PS.3 (lockfile), RV.1 (findings) |
+| OWASP guidance on secure coding with AI (and LLM Top 10 for AI features) | review every generated diff, no invented packages, no secrets in code or prompts, prompt injection and output handling |
+| OWASP WSTG 4.2 | the matching test IDs on the changed flows |
+| CIS Benchmarks (Docker, Linux) | non-root container, read-only rootfs, dropped capabilities, deploy and host notes |
+| STRIDE | threat model of the change |
+| OWASP cheat sheets (Secure Code Review, Infrastructure as Code, ASVS) | code, Dockerfile and compose review |
+| Secrets scan | no keys, tokens, passwords or personal data in code, docs or history |
+
+Tools: `pytest`, `tools/security_check.py` (bandit, pip-audit, tests) and `tools/pentest_harness.py` against a throwaway
+copy, never a live instance.
+
+## 1.6.1: CPEs per CVE
+- **No new outbound hosts.** CPE names come from the NVD and CVE List records the app already downloads.
+- **Untrusted input:** each CPE is accepted only as a well-formed `cpe:2.3` name (13 fields, part a / o / h, ≤ 300
+  characters, no control characters, placeholder vendors / products refused); version fields are capped at 100.
+- **Resource limits (CWE-400/770):** at most 300 rows per CVE and source are stored and at most 300 are read for a page;
+  the UI shows 40 versions per product before "+ N more".
+- **SQL:** parameterised only; the two `nosec B608` lines join fixed column names or `?` placeholders.
+- **XSS (CWE-79):** the table is built with text nodes only (`h()` with `text:`), never HTML.
+- **Access:** served by the existing authenticated CVE detail route (`read` scope); nothing new is public.
+- **STRIDE:** no new identities or write paths (S, E); rows replaced per source on each sync (T); sync runs logged in
+  `sync_runs` (R); CVE data is public anyway (I); caps above (D).
+
 ## 1.6.0: vulnerability intelligence, 🔬 Research, tab menu
 - **New read-only outbound sources**, all fetched through `netguard` with size and time caps:
   the CVE Program's cvelistV5 (`github.com` releases, `raw.githubusercontent.com`), FIRST EPSS

@@ -2,7 +2,7 @@
 
 Read-only queries over the stored data. Every SQL fragment is a fixed string with "?" placeholders: values are
 always bound and only placeholder *counts* are interpolated. Data that another sync adds later (EPSS, scores from
-each source, CAPEC, CVE -> ATT&CK, advisories, sync_runs; agreed with the Articles chat on 2026-12-07) is used when
+each source, CAPEC, CVE -> ATT&CK, advisories, sync_runs; agreed on 2026-12-07) is used when
 its table or column exists, and the answer says which parts are still missing so the screens can show "no data yet".
 """
 
@@ -83,7 +83,7 @@ def _present(db: sqlite3.Connection, tables: set[str], cve_cols: set[str]) -> di
 
 @dataclass
 class Schema:
-    """Which optional data (from the Articles chat's syncs) exists yet: tables / columns, and whether they have rows."""
+    """Which optional data (from the vulnerability syncs) exists yet: tables / columns, and whether they have rows."""
     tables: set[str]
     cve_cols: set[str]
     present: dict = field(default_factory=dict)
@@ -343,6 +343,9 @@ def detail(db: sqlite3.Connection, cve_id: str) -> dict | None:
     c["products"] = [dict(r) for r in db.execute(
         "SELECT vendor_key, product_key, vendor_label, product_label FROM cve_products WHERE cve_id = ? ORDER BY vendor_label, product_label LIMIT 200",
         (cve_id,))]
+    from app import cve_cpe  # the CVE's CPEs (None until the cve_cpes table exists)
+
+    c["cpes"] = cve_cpe.for_cve(db, cve_id)
     c["cwes"] = [dict(r) for r in db.execute(
         "SELECT w.cwe_id AS id, COALESCE(e.name, '') AS name FROM cve_cwes w LEFT JOIN cwe_entries e ON e.id = w.cwe_id WHERE w.cve_id = ? ORDER BY w.cwe_id",
         (cve_id,))]
@@ -624,7 +627,7 @@ def sources(db: sqlite3.Connection) -> dict:
         label, group = OBS_LABELS.get(r["key"], (r["key"], "Public panels"))
         out.append({"key": f"obs:{r['key']}", "group": group, "label": label, "last_run": r["fetched_at"], "items": None,
                     "newest": None, "status": _status(r["fetched_at"], 2 * DAY), "error": None, "every": "a few times a day"})
-    # --- the Articles chat's new syncs: one row per source, the newest run
+    # --- the vulnerability syncs: one row per source, the newest run
     if sc.data("sync_runs"):
         known = {o["key"] for o in out}
         for r in db.execute("SELECT s.source, s.started_at, s.finished_at, s.ok, s.items, s.error FROM sync_runs s "

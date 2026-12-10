@@ -90,9 +90,9 @@
 .rs-subfilter { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; padding: 6px 10px; margin: 2px 0 6px; border-radius: 8px;
   border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--border)); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
 .rs-subfilter[hidden] { display: none; }
-/* Bigger text on big screens: Research's lists and pages (not the matrices, which have their own ＋ Zoom in) */
-@media (min-width: 1280px) { .research-view .rs-host > :not(.mxv):not(.d3-view) { zoom: 1.12; } }
-@media (min-width: 1600px) { .research-view .rs-host > :not(.mxv):not(.d3-view) { zoom: 1.22; } }
+/* Text scale on wide screens (user asked for 20% smaller than 112% / 122%): Research's lists and pages (not the matrices, which have their own ＋ Zoom in) */
+@media (min-width: 1280px) { .research-view .rs-host > :not(.mxv):not(.d3-view) { zoom: 0.9; } }
+@media (min-width: 1600px) { .research-view .rs-host > :not(.mxv):not(.d3-view) { zoom: 0.98; } }
 .rs-kevlink { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 .rs-kevlink:hover, .rs-kevlink:focus-visible { text-decoration-style: solid; }
 .rs-kevtile { cursor: pointer; font: inherit; text-align: left; color: inherit; }

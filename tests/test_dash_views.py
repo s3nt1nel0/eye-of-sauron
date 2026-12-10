@@ -136,6 +136,29 @@ def test_detail_uses_new_data_once_it_lands(seeded):
     assert chain[0]["capec_id"] == 88
 
 
+
+def test_cve_detail_lists_its_cpes(seeded):
+    """The CVE's CPEs (cve_cpes, from NVD / the CVE List): one group per product, vulnerable first, the publisher's names,
+    versions in version order with their update ("7.2.10 h1"), ranges as one line, every source and full CPE string."""
+    from app.db import get_db
+    rows = [("nvd", "cpe:2.3:h:fortinet:fortigate_60f:-:*:*:*:*:*:*:*", "h", "fortinet", "fortigate_60f", "-", "", "", 0),
+            ("nvd", "cpe:2.3:o:fortinet:fortios:*:*:*:*:*:*:*:*", "o", "fortinet", "fortios", "*", "7.0.0", "7.0.14", 1),
+            ("cna", "cpe:2.3:o:fortinet:fortios:7.2.10:h1:*:*:*:*:*:*", "o", "fortinet", "fortios", "7.2.10", "", "", 1),
+            ("cna", "cpe:2.3:o:fortinet:fortios:7.2.4:*:*:*:*:*:*:*", "o", "fortinet", "fortios", "7.2.4", "", "", 1)]
+    with get_db() as db:
+        db.executemany("INSERT INTO cve_cpes (cve_id, source, cpe, part, vendor, product, version, vs_incl, ve_excl, vulnerable) "
+                       "VALUES ('CVE-2026-1000', ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+    cp = seeded.get("/api/v1/dash/cves/CVE-2026-1000").json()["cpes"]
+    assert cp["total"] == 4 and cp["shown"] == 4
+    fortios, gate = cp["groups"]
+    assert fortios["vulnerable"] and not gate["vulnerable"]
+    assert (fortios["vendor_label"], fortios["product_label"]) == ("Fortinet", "FortiOS")  # the publisher's names, not "fortinet fortios"
+    assert fortios["versions"] == ["7.0.0 \u2264 version < 7.0.14", "7.2.4", "7.2.10 h1"]  # 7.2.4 before 7.2.10
+    assert fortios["sources"] == ["nvd", "cna"] and len(fortios["cpes"]) == 3
+    assert gate["product_label"] == "fortigate 60f" and gate["part_label"] == "Hardware" and gate["versions"] == ["no version given"]
+    assert seeded.get("/api/v1/dash/cves/CVE-2026-1001").json()["cpes"] == {"groups": [], "total": 0, "shown": 0}
+
+
 # ============================================================================ matrices
 @pytest.fixture()
 def ics(authed):

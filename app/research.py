@@ -857,7 +857,7 @@ def _has_rows(db: sqlite3.Connection, sc: Schema, table: str) -> bool:
 
 
 def _cwe_relations(db: sqlite3.Connection, sc: Schema, cwe: int) -> dict | None:
-    """The weakness family from the Articles chat's cwe_relations (None until it has rows).
+    """The weakness family from the cwe_relations (None until it has rows).
 
     parents  = ChildOf in view 1000 (Research Concepts), the 'Primary' parent first;
     children = weaknesses that are ChildOf this one in view 1000;
