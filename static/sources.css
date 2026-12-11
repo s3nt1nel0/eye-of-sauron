@@ -67,6 +67,17 @@
   display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .lib-title:hover { text-decoration: underline; }
+/* More / Less: the whole title and the description */
+.lib-more-btn { align-self: flex-start; font-size: .8em; padding: 0; color: var(--muted); }
+.lib-more-btn:hover { color: var(--text); }
+.lib-card.expanded .lib-title { -webkit-line-clamp: unset; line-clamp: unset; display: block; overflow: visible; overflow-wrap: anywhere; }
+.lib-desc { font-size: .82em; line-height: 1.45; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: min(320px, 50vh); overflow-y: auto; padding: 6px 8px; border-radius: 6px; background: var(--hover); }
+.lib-desc a { color: var(--accent); }
+/* long names (a channel's many playlists) wrap in the Channels / Topics menus instead of ending in "…" */
+.topic-picker .tp-item .tp-name { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
+.topic-picker .tp-item { align-items: flex-start; }
+.topic-picker .tp-item > input, .topic-picker .tp-item .tp-star, .topic-picker .tp-item .count, .topic-picker .tp-item .tp-gear { margin-top: 1px; }
 .lib-topics { display: flex; flex-wrap: wrap; gap: 4px; }
 .topic-tag {
   display: inline-flex; align-items: center; gap: 4px; font-size: .75em; padding: 0 7px; border-radius: 10px;

@@ -429,15 +429,19 @@ Every round of new code or improvement gets a pentest and a check for vulnerabil
 Tools: `pytest`, `tools/security_check.py` (bandit, pip-audit, tests) and `tools/pentest_harness.py` against a throwaway
 copy, never a live instance.
 
-## 1.6.1: CPEs per CVE
+## 1.6.1: CPEs per CVE, video descriptions
 - **No new outbound hosts.** CPE names come from the NVD and CVE List records the app already downloads.
 - **Untrusted input:** each CPE is accepted only as a well-formed `cpe:2.3` name (13 fields, part a / o / h, ≤ 300
   characters, no control characters, placeholder vendors / products refused); version fields are capped at 100.
-- **Resource limits (CWE-400/770):** at most 300 rows per CVE and source are stored and at most 300 are read for a page;
-  the UI shows 40 versions per product before "+ N more".
+- **Resource limits (CWE-400/770):** at most 300 rows per CVE and source are stored and at most 900 (3 sources × 300)
+  are read for a page; the UI shows 40 versions per product before "+ N more" and says when a source hit the cap.
 - **SQL:** parameterised only; the two `nosec B608` lines join fixed column names or `?` placeholders.
 - **XSS (CWE-79):** the table is built with text nodes only (`h()` with `text:`), never HTML.
 - **Access:** served by the existing authenticated CVE detail route (`read` scope); nothing new is public.
+- **Video description (`GET /library/videos/{id}/description`):** read scope; the id is a bounded integer; parameterised
+  SQL joined to `videos`, so other articles get 404; the stored (already sanitised) HTML is turned into plain text with
+  `html.parser` (script / style text dropped) and capped at 10,000 characters. The card renders it as text nodes and
+  turns only `http(s)` addresses into links (`target=_blank`, `rel=noopener noreferrer nofollow`).
 - **STRIDE:** no new identities or write paths (S, E); rows replaced per source on each sync (T); sync runs logged in
   `sync_runs` (R); CVE data is public anyway (I); caps above (D).
 

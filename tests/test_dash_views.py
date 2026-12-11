@@ -156,7 +156,13 @@ def test_cve_detail_lists_its_cpes(seeded):
     assert fortios["versions"] == ["7.0.0 \u2264 version < 7.0.14", "7.2.4", "7.2.10 h1"]  # 7.2.4 before 7.2.10
     assert fortios["sources"] == ["nvd", "cna"] and len(fortios["cpes"]) == 3
     assert gate["product_label"] == "fortigate 60f" and gate["part_label"] == "Hardware" and gate["versions"] == ["no version given"]
-    assert seeded.get("/api/v1/dash/cves/CVE-2026-1001").json()["cpes"] == {"groups": [], "total": 0, "shown": 0}
+    assert cp["capped"] == []
+    assert seeded.get("/api/v1/dash/cves/CVE-2026-1001").json()["cpes"] == {"groups": [], "total": 0, "shown": 0, "capped": []}
+    with get_db() as db:  # 300 rows from one source = the sync's cap: the page says that source lists more
+        db.executemany("INSERT INTO cve_cpes (cve_id, source, cpe, part, vendor, product, version) VALUES ('CVE-2026-1001', 'nvd', ?, 'o', 'cisco', 'ios', ?)",
+                       [(f"cpe:2.3:o:cisco:ios:{i}:*:*:*:*:*:*:*", str(i)) for i in range(300)])
+    cp = seeded.get("/api/v1/dash/cves/CVE-2026-1001").json()["cpes"]
+    assert cp["capped"] == ["nvd"] and cp["total"] == 300 and cp["groups"][0]["versions"][:3] == ["0", "1", "2"]
 
 
 # ============================================================================ matrices

@@ -268,3 +268,44 @@ def test_bulk_delete_removes_for_good_and_validates(authed):
 
 def test_bulk_videos_needs_a_signed_in_writer(client):
     assert client.post("/api/v1/library/videos/bulk", json={"article_ids": [1], "action": "delete"}).status_code in (401, 403)
+
+
+def test_video_description_is_plain_text_with_line_breaks(authed):
+    _ch, _pl, ids = _two_feeds_with_videos(1)
+    from app.db import get_db
+
+    html_desc = ('<p><a href="https://www.youtube.com/watch?v=VIDEO000000"><img src="https://i.ytimg.com/x.jpg"></a></p>'
+                 '<p>First line<br>Second &amp; <a href="https://example.com/a">https://example.com/a</a><br><br><br>Third'
+                 '<script>alert(1)</script><img src=x onerror=alert(2)></p>')
+    with get_db() as db:
+        db.execute("UPDATE articles SET title = ?, content_html = ? WHERE id = ?", ("A very long title " * 8, html_desc, ids[0]))
+        other = db.execute("INSERT INTO articles (feed_id, guid, title, fetched_at, sort_ts) VALUES (?, 'x', 'not a video', 1, 1)",
+                           (_ch,)).lastrowid
+    r = authed.get(f"/api/v1/library/videos/{ids[0]}/description")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["title"].startswith("A very long title") and len(body["title"]) > 100
+    assert body["description"] == "First line\nSecond & https://example.com/a\n\nThird"   # no tags, no script text
+    assert authed.get(f"/api/v1/library/videos/{other}/description").status_code == 404       # articles that aren't videos
+    assert authed.get("/api/v1/library/videos/0/description").status_code == 422
+    assert authed.get("/api/v1/library/videos/abc/description").status_code == 422
+
+
+def test_video_description_needs_sign_in(client):
+    assert client.get("/api/v1/library/videos/1/description").status_code in (401, 403)
+
+
+def test_linked_playlist_is_listed_under_its_channel(authed):
+    """A playlist whose videos are all stored under the channel shows inside that channel in the Channels menu,
+    not as a separate 0-video "channel"."""
+    ch, pl, ids = _two_feeds_with_videos()
+    from app.db import get_db
+
+    with get_db() as db:
+        db.execute("UPDATE videos SET channel_id = ?, channel_title = 'John Hammond'", (CH,))
+    authed.post("/api/v1/library/videos/bulk", json={"article_ids": ids, "action": "add_to_playlist", "feed_id": pl})
+    chans = authed.get("/api/v1/library/meta").json()["channels"]
+    assert not [c for c in chans if c["key"] == f"feed:{pl}"]
+    owner = [c for c in chans if c["key"] == CH]
+    assert owner and {f["id"] for f in owner[0]["feeds"]} >= {ch, pl}
+    assert [f for f in owner[0]["feeds"] if f["id"] == pl][0]["videos"] == 3

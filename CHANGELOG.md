@@ -24,7 +24,18 @@ All notable changes to this project are documented here. The format follows
   - At most 300 rows per CVE and source; vulnerable rows first.
 - **One-time CPE refill** for existing installs: CVEs already stored get their CPEs from the CVE List archive (about 15
   minutes) and NVD (about 30–60 minutes). It resumes after a restart and shows as *CPE refill (one time)* under Sources.
-  New installs skip it. Expect the database to grow by about 0.4–0.6 GB.
+  New installs skip it. On a full CVE database it adds about 3.2 million rows and about 0.7 GB.
+- **When a source lists more than 300 CPEs** for one CVE (about 1,000 CVEs, such as Log4Shell), the CPEs section says so
+  and points to the source; the page shows every stored row (up to 900: 300 per source). Vendor names use the record's
+  capitalised spelling ("Citrix", not "citrix").
+- **More / Less on video cards.** **More ▾** opens the full title and the video's description (line breaks kept, links
+  clickable, long text scrolls inside the card); **Less ▴** folds it back. New read-only API:
+  `GET /api/v1/library/videos/{id}/description`.
+
+### Fixed
+- **Videos → Channels:** a channel's playlists no longer show as separate 0-video "channels" when their videos are stored
+  under the channel (for example after sorting a channel into its playlists); they sit inside their channel. Long names
+  in the Channels and Topics menus wrap instead of ending in "…".
 
 ### Changed
 - 🔬 Research text on wide screens is 20% smaller than in 1.6.0 (98% from 1,600 px, 90% from 1,280 px). The matrices keep
@@ -38,7 +49,9 @@ All notable changes to this project are documented here. The format follows
 
 ### API and database
 - `GET /api/v1/dash/cves/{id}` (CVE detail) gains `cpes`: `null` while the table is missing, otherwise
-  `{groups, total, shown}` (at most 300 rows read).
+  `{groups, total, shown, capped}` (at most 900 rows read; `capped` lists the sources that hit the 300 cap).
+- New `GET /api/v1/library/videos/{id}/description` (read scope): `{id, title, description}`, the description as plain
+  text (at most 10,000 characters); 404 for anything that isn't a video.
 - New table `cve_cpes`, created on start; no change to existing tables.
 
 ## [1.6.0] — 2026-12-10

@@ -428,7 +428,8 @@
       vul.length ? table(vul) : h("p", { class: "muted small", text: "None marked vulnerable." }),
       env.length ? h("details", { class: "cpe-env" }, h("summary", { class: "small", text: `Only when running on / with (${plural(env.length, "product")})` }),
         h("p", { class: "muted small", text: "NVD lists these as the platform the vulnerable product runs on or with; they are not vulnerable themselves." }), table(env)) : null,
-      cp.total > cp.shown ? h("p", { class: "muted small", text: `The first ${num(cp.shown)} of ${num(cp.total)} CPEs are shown.` }) : null);
+      cp.total > cp.shown ? h("p", { class: "muted small", text: `The first ${num(cp.shown)} of ${num(cp.total)} CPEs are shown.` }) : null,
+      (cp.capped || []).length ? h("p", { class: "muted small", text: `${cp.capped.map((s) => (SRC[s] || [s])[0]).join(" and ")} ${cp.capped.length > 1 ? "list" : "lists"} more CPEs for this CVE than the 300 per source the app keeps; see the source for all of them.` }) : null);
   }
 
   function section(title, ...body) {

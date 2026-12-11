@@ -196,7 +196,8 @@ Grouped collections, such as *ATT&CK: …*, appear under one heading in the side
   Each row is one product, with its affected versions and who lists it (NVD, the publisher or CISA). Click a product to
   see all its CVEs; **Its N CPEs** shows the full `cpe:2.3:…` names. Products that are only the platform a flaw runs *on
   / with* sit under their own folded line. After updating to 1.6.1, older CVEs fill in over about an hour; until then
-  they say "No CPEs listed for this CVE yet".
+  they say "No CPEs listed for this CVE yet". If NVD, the publisher or CISA lists more than 300 CPEs for one CVE, the
+  page says so; open the source for the rest.
 
 Turn it on in **Settings → CVE tracking**. Its **Sources** box shows when each source last ran, whether it worked, and
 has a **Run now** button.
@@ -542,6 +543,8 @@ The line under the menus says what you're looking at, for example: *"Qilin — 8
 - **Adding videos:** paste links (videos, playlists, channels). The app shows what each link is; tick what you want - just the video, the playlist, follow the channel, the channel's videos or playlists - and pick the retention.
 - **Topics cover almost everything:** news shows, careers, certifications (CompTIA, CCNA, OSCP…), leadership, AppSec, identity & passwords, Windows, explainers, gear, breaches, crypto and podcasts each have a topic. A video's channel name counts too. Click several topic names to see videos from any of them.
 - **Precise topics:** a video is in a topic only if its **title** contains one of the topic's words, so a topic shows what it says. Pick several topics with *all* to narrow further.
+- **More ▾ / Less ▴** under a video's title opens the whole title and its description (links open in a new tab; long
+  descriptions scroll inside the card) and folds it back.
 - **Searching videos:** the search box looks in titles, channel names and descriptions; every word you type must appear. "homelab" also finds "Home Lab". If nothing shows because a channel, topic or Starred filter is on, press **Clear filters and search all videos**.
 - **Topics:** click several topic names under the toolbar to combine them; click a name again to remove it, or **All topics** to clear. The **Topics** menu has a search box. A new topic appears once its videos are tagged (a ⏳ note shows while that runs).
 - **Getting older videos:** tick a channel (or none for all channels) → **🗓 Keep…** → choose how far back, e.g. *Last 2 years* or *Everything*. Videos older than that are removed, and the missing ones inside it are loaded in the background (needs the free YouTube API key). There is no 50-video limit.

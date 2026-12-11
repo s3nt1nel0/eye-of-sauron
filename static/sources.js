@@ -2270,6 +2270,28 @@
         h("button", { type: "button", class: "lib-group-badge", title: `Open ${g.name}`, text: `${g.id.startsWith("p:") ? "▶" : "🗂️"} ${g.name}`,
           onclick: () => { this.filters.view = "groups"; this.openGroup = g.id; this.save(); this.renderShell(); this.reload(); } }));
       const groupsRow = h("div", { class: "lib-groups-row" }, badges());
+      // More / Less: the whole title, and the description (fetched once, shown as plain text with its links)
+      const desc = h("div", { class: "lib-desc", hidden: true });
+      const moreBtn = h("button", { type: "button", class: "link-btn lib-more-btn", text: "More ▾", "aria-expanded": "false",
+        title: "Show the full title and description", onclick: async (e) => {
+          e.stopPropagation();
+          const open = !card.classList.contains("expanded");
+          card.classList.toggle("expanded", open);
+          moreBtn.textContent = open ? "Less ▴" : "More ▾";
+          moreBtn.title = open ? "Back to the short view" : "Show the full title and description";
+          moreBtn.setAttribute("aria-expanded", String(open));
+          desc.hidden = !open;
+          if (!open || v._desc != null) return;
+          fill(desc, h("span", { class: "muted", text: "Loading…" }));
+          try {
+            const r = await api("GET", `/library/videos/${v.id}/description`);
+            v._desc = r.description || "";
+          } catch (err) {
+            fill(desc, h("span", { class: "muted", text: "Couldn't load the description." }));
+            return;
+          }
+          fill(desc, v._desc ? linkify(v._desc) : h("span", { class: "muted", text: "No description." }));
+        } });
       const card = h("article", { class: `lib-card${v.is_read ? " watched" : ""}`, "data-video": String(v.id) },
         h("button", { type: "button", class: "lib-thumb", "aria-label": `Watch ${v.title}`, onclick: open },
           showImages && thumb ? h("img", { src: thumb, alt: "", loading: "lazy", referrerpolicy: "no-referrer" }) : h("span", { class: "lib-noimg", text: "▶" }),
@@ -2279,6 +2301,7 @@
           h("a", { class: "lib-title", href: url || "#", target: "_blank", rel: "noopener noreferrer", text: v.title,
             onclick: (e) => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); open(); } }),  // Ctrl/⌘-click: YouTube tab
           h("div", { class: "muted small" }, this.channelLink(v), [relTime(v.published), fmtViews(v.views)].filter(Boolean).map((t) => ` · ${t}`).join("")),
+          moreBtn, desc,
           groupsRow,
           (() => {
             const picked = new Set(this.filters.topic_ids.map(Number));
@@ -2315,6 +2338,24 @@
       return card;
     },
   };
+
+  /** Plain text -> text nodes and http(s) links (opened in a new tab); never HTML. */
+  function linkify(text) {
+    const out = [];
+    const re = /https?:\/\/[^\s<>"']+/g;
+    let last = 0, m;
+    while ((m = re.exec(text))) {
+      let link = m[0];
+      const tail = (link.match(/[.,;:!?)\]]+$/) || [""])[0];
+      if (tail) link = link.slice(0, -tail.length);
+      const href = safeUrl(link);
+      out.push(document.createTextNode(text.slice(last, m.index)));
+      out.push(href ? h("a", { href, target: "_blank", rel: "noopener noreferrer nofollow", text: link }) : document.createTextNode(link));
+      last = m.index + link.length;
+    }
+    out.push(document.createTextNode(text.slice(last)));
+    return out;
+  }
 
   // ======================================================================= in-app video player
   const YT_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
