@@ -65,7 +65,7 @@ you run yourself. It reads public sources only, keeps everything in a single SQL
   that follow MITRE's current matrices; a heat-map matrix; ATT&CK Navigator export.
 - **CVE tracking** from the official CVE List (new CVEs within minutes), NVD, CISA KEV and Vulnrichment, FIRST EPSS,
   MITRE CWE / CAPEC and CISA advisories: every score with who gave it, exploited-in-the-wild, edge devices, OWASP
-  classes, vendors, IT / OT / IoT / cloud relevance.
+  classes, vendors, each CVE's affected products and versions (CPEs), IT / OT / IoT / cloud relevance.
 - **🔬 Research:** follow the links CVE ↔ weakness (CWE) ↔ attack pattern (CAPEC) ↔ ATT&CK technique ↔ threat actor ↔
   vendor, with KEV, EPSS and CVSS v3 / v4 on every row; CWE Top 25 / OWASP lists, CWE and CAPEC trees and full write-ups,
   the **🛡 MITRE D3FEND** matrix of defences, the **GitHub Advisory Database** (package flaws and malware), a 🔎 CVE

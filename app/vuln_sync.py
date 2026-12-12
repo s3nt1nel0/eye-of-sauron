@@ -195,6 +195,8 @@ class VulnSync:
 
         if cvelist_sync.backfill_due() and not cvelist_sync.backfilling:
             cvelist_sync.start_backfill()
+        elif cvelist_sync.cpe_refill_due() and not cvelist_sync.backfilling:
+            cvelist_sync.start_backfill(cpe_only=True)     # once: CNA / ADP CPEs of the stored records
         jobs = self.due()
         if jobs or not upgraded:
             self.start(jobs, upgrade_first=not upgraded)

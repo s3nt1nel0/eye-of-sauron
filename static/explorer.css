@@ -104,6 +104,24 @@
 .cvd-sec h4 { margin: 0 0 8px; font-size: .92em; }
 .cvd-sec table.data td.num { font-variant-numeric: tabular-nums; }
 .cvd-sec table.data code { overflow-wrap: anywhere; }
+/* CPEs of a CVE: full width under its header, one row per product */
+.cvd-cpes { margin: 0 0 12px; }
+.cpe-wrap { overflow-x: auto; }
+.cpe-table { width: 100%; }
+.cpe-table th, .cpe-table td { text-align: left; vertical-align: top; padding: 7px 8px; }
+.cpe-table td:first-child { width: 22em; }
+.cpe-table td:last-child { width: 9em; }
+.cpe-prod { font-weight: 600; text-align: left; }
+.cpe-part { margin-left: 6px; }
+.cpe-part.part-o { background: color-mix(in srgb, #3b82f6 22%, var(--panel)); }
+.cpe-part.part-h { background: color-mix(in srgb, #d97706 22%, var(--panel)); }
+.cpe-vers { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.cpe-ver { padding: 1px 7px; border: 1px solid var(--border); border-radius: 6px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .85em; white-space: nowrap; }
+.cpe-strs summary { cursor: pointer; color: var(--muted); font-size: .85em; margin-top: 6px; }
+.cpe-strlist { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; padding: 6px 8px; border-radius: 6px; background: color-mix(in srgb, #000 30%, var(--panel)); max-height: 260px; overflow: auto; }
+.cpe-str { font-size: .82em; overflow-wrap: anywhere; }
+.cpe-src { display: flex; flex-wrap: wrap; gap: 4px; }
+.cpe-env summary { cursor: pointer; color: var(--muted); margin-top: 6px; }
 .cvd-facts { display: grid; grid-template-columns: minmax(110px, auto) 1fr; gap: 5px 12px; font-size: .9em; margin: 0; }
 .cvd-facts dt { color: var(--muted); }
 .cvd-facts dd { margin: 0; overflow-wrap: anywhere; }

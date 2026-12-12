@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import html
 import json
+import re
 import sqlite3
+from html.parser import HTMLParser
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import Field, StrictBool, StringConstraints, model_validator
 
 from app import app_settings, sources, topics
@@ -336,6 +339,14 @@ def library_meta(_: Principal = Depends(require_read)) -> dict:
         linked_rows = db.execute(
             "SELECT l.feed_id, COUNT(*) AS videos FROM video_links l JOIN articles a ON a.id = l.article_id "
             "JOIN feeds f ON f.id = l.feed_id WHERE l.feed_id != a.feed_id AND f.kind = 'youtube' GROUP BY l.feed_id").fetchall()
+        # which channel each linked playlist's videos come from (the most common one), so it sits under that channel
+        linked_owner: dict[int, tuple[str, str | None, int]] = {}
+        for r in db.execute(
+                "SELECT l.feed_id, v.channel_id, MAX(v.channel_title) AS ctitle, COUNT(*) AS n FROM video_links l "
+                "JOIN videos v ON v.article_id = l.article_id JOIN articles a ON a.id = l.article_id "
+                "WHERE l.feed_id != a.feed_id AND v.channel_id IS NOT NULL GROUP BY l.feed_id, v.channel_id"):
+            if r["feed_id"] not in linked_owner or r["n"] > linked_owner[r["feed_id"]][2]:
+                linked_owner[r["feed_id"]] = (r["channel_id"], r["ctitle"], r["n"])
         tops = [dict(r) for r in db.execute(
             "SELECT t.id, t.name, t.color, t.enabled, (SELECT COUNT(*) FROM article_topics x JOIN videos v ON v.article_id = x.article_id "
             "WHERE x.topic_id = t.id) AS videos FROM topics t ORDER BY t.name COLLATE NOCASE")]
@@ -395,7 +406,11 @@ def library_meta(_: Principal = Depends(require_read)) -> dict:
         elif r["feed_id"] in feeds:  # every video of this playlist is stored under the channel: list it with its count
             feed = feeds[r["feed_id"]]
             kind, cid = kind_of(feed)
-            c = entry(cid or f"feed:{r['feed_id']}", feed["title"])
+            owner = linked_owner.get(r["feed_id"])
+            if not cid and owner:
+                c = entry(owner[0], owner[1] or feed["title"])
+            else:
+                c = entry(cid or f"feed:{r['feed_id']}", feed["title"])
             c["feeds"].append({"id": r["feed_id"], "title": feed["title"], "type": kind, "videos": r["videos"], "retention_days": keeps(feed)})
     for fid, feed in feeds.items():  # feeds with no videos yet (just added playlists) still show up
         if not any(f["id"] == fid for c in channels.values() for f in c["feeds"]):
@@ -725,6 +740,66 @@ def _remove_video(db, article_id: int) -> bool:
                    (fid, row["guid"], now()))
     db.execute("DELETE FROM articles WHERE id = ?", (article_id,))
     return True
+
+
+class _PlainText(HTMLParser):
+    """Stored (already sanitised) description HTML -> plain text with its line breaks; tags and images dropped."""
+
+    BREAKS = {"br"}
+    BLOCKS = {"p", "div", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "tr"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style"):
+            self.skip += 1
+        elif tag in self.BREAKS:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style"):
+            self.skip = max(0, self.skip - 1)
+        elif tag in self.BLOCKS:
+            self.parts.append("\n\n")
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.parts.append(data)
+
+
+DESCRIPTION_MAX = 10_000
+
+
+def _description_text(content_html: str | None, fallback: str | None) -> str:
+    text = ""
+    if content_html:
+        p = _PlainText()
+        try:
+            p.feed(content_html)
+            p.close()
+            text = "".join(p.parts)
+        except Exception:  # noqa: BLE001 - malformed markup: fall back to the stored plain text
+            text = ""
+    if not text.strip():
+        text = html.unescape(fallback or "")
+    text = re.sub(r"[ \t\r\f\v]+\n", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    return text[:DESCRIPTION_MAX]
+
+
+@router.get("/library/videos/{article_id}/description")
+def video_description(article_id: Annotated[int, Path(ge=1, le=2**62)], _: Principal = Depends(require_read)) -> dict:
+    """A video's full title and description as plain text (the card's "More"). Read-only; videos only."""
+    with get_db() as db:
+        row = db.execute(
+            "SELECT a.id, a.title, a.content_html, a.text_content FROM videos v JOIN articles a ON a.id = v.article_id "
+            "WHERE a.id = ?", (article_id,)).fetchone()
+    if row is None:
+        raise not_found("Video")
+    return {"id": row["id"], "title": row["title"] or "", "description": _description_text(row["content_html"], row["text_content"])}
 
 
 @router.delete("/library/videos/{article_id}")

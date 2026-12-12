@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
-from app import cve_classify, netguard
+from app import cpe, cve_classify, netguard
 from app.config import get_settings
 from app.cve_sync import CVE_ID_RE, CWE_RE, SyncError, _severity_for, _text, _ts, get_state, set_state
 from app.db import get_db, now
@@ -207,6 +207,7 @@ def parse_record(doc: Any) -> dict | None:
         "updated": _ts(meta.get("dateUpdated")) or _ts(meta.get("dateRejected")) or _ts(meta.get("datePublished")),
         "description": _text(desc, 4000), "title": _text(cna.get("title"), 300) or None, "scores": scores,
         "cwes": cwes, "products": products, "cpe_parts": sorted(cpe_parts), "refs": refs,
+        "cpes": cpe.cvelist_rows([("cna", cna), *(("adp", a) for a in adps)]),
         "exploitation": exploitation, "automatable": automatable, "impact": impact, "kev_added": kev_added,
     }
 
@@ -269,6 +270,8 @@ def store(db, records: Iterable[dict]) -> tuple[list[str], list[str]]:
         db.executemany(
             "INSERT OR IGNORE INTO cve_products (cve_id, vendor_key, product_key, vendor_label, product_label) VALUES (?,?,?,?,?)",
             [(r["id"], vk, pk, vl, pl) for (vk, pk), (vl, pl) in r["products"].items()])
+        for source, rows in (r.get("cpes") or {}).items():
+            cpe.replace(db, r["id"], source, rows)
         refresh_best(db, r["id"])
         changed.append(r["id"])
     return changed, new
@@ -464,12 +467,18 @@ class CveListSync:
         with get_db() as db:
             return not get_state(db, "cvelist_backfill_done", "")
 
-    def start_backfill(self) -> bool:
+    def cpe_refill_due(self) -> bool:
+        """Once (2026-12-10): CPEs of the CNA / ADP containers for records stored before ``cve_cpes`` existed."""
+        with get_db() as db:
+            return bool(get_state(db, "cvelist_backfill_done", "")) and not get_state(db, "cvelist_cpe_done", "")
+
+    def start_backfill(self, cpe_only: bool = False) -> bool:
         with self._lock:
             if self.backfill_thread and self.backfill_thread.is_alive():
                 return False
             self._stop.clear()
-            self.backfill_thread = threading.Thread(target=self._backfill_safe, name="cvelist-backfill", daemon=True)
+            self.backfill_thread = threading.Thread(target=self._backfill_safe, args=(cpe_only,),
+                                                    name="cvelist-cpes" if cpe_only else "cvelist-backfill", daemon=True)
             self.backfill_thread.start()
             return True
 
@@ -480,19 +489,22 @@ class CveListSync:
     def stop(self) -> None:
         self._stop.set()
 
-    def _backfill_safe(self) -> None:
+    def _backfill_safe(self, cpe_only: bool = False) -> None:
         try:
-            self.backfill()
+            self.backfill(cpe_only)
         except Exception:
             log.exception("CVE List full download failed")
         finally:
             self.progress = {"phase": "idle"}
 
-    def backfill(self) -> int:
+    def backfill(self, cpe_only: bool = False) -> int:
+        """The full archive: every record stored (``cpe_only``: only the CNA / ADP CPEs of records already stored, for
+        the one-time CPE refill; its own resume keys and download folder)."""
         from app import sync_runs
 
-        work = get_settings().db_path.parent / "cvelist-download"
-        with sync_runs.run("cvelist-backfill") as run:
+        key = "cvelist_cpe" if cpe_only else "cvelist_backfill"
+        work = get_settings().db_path.parent / ("cvelist-cpes-download" if cpe_only else "cvelist-download")
+        with sync_runs.run("cpe-refill" if cpe_only else "cvelist-backfill") as run:
             rel = next((r for r in releases(1, 30) if any(n.endswith("_all_CVEs_at_midnight.zip.zip") for n in r["assets"])), None)
             if rel is None:
                 raise SyncError("no release with the full archive found")
@@ -500,8 +512,8 @@ class CveListSync:
             work.mkdir(parents=True, exist_ok=True)
             outer, inner = work / "all.zip.zip", work / "all.zip"
             with get_db() as db:
-                resume_tag = get_state(db, "cvelist_backfill_tag", "")
-                done_members = int(get_state(db, "cvelist_backfill_members", "0") or 0)
+                resume_tag = get_state(db, f"{key}_tag", "")
+                done_members = int(get_state(db, f"{key}_members", "0") or 0)
             if resume_tag != rel["tag"] or not inner.exists():
                 done_members = 0
                 for p in (outer, inner):
@@ -525,9 +537,10 @@ class CveListSync:
                         shutil.copyfileobj(src, dst, 1024 * 1024)
                 outer.unlink(missing_ok=True)
                 with get_db() as db:
-                    set_state(db, "cvelist_backfill_tag", rel["tag"])
-                    set_state(db, "cvelist_backfill_members", "0")
+                    set_state(db, f"{key}_tag", rel["tag"])
+                    set_state(db, f"{key}_members", "0")
             total_changed = 0
+            store_batch = _apply_cpes if cpe_only else (lambda b: apply(b, alerts=False)[0])
             with zipfile.ZipFile(inner) as zf:
                 members = _zip_members(zf, 12 * MAX_INNER_ZIP)
                 members.sort(key=lambda i: i.filename)
@@ -541,22 +554,26 @@ class CveListSync:
                     if rec:
                         batch.append(rec)
                     if len(batch) >= BATCH or n == len(members) - 1:
-                        total_changed += apply(batch, alerts=False)[0]
+                        total_changed += store_batch(batch)
                         batch = []
                         with get_db() as db:
-                            set_state(db, "cvelist_backfill_members", str(n + 1))
+                            set_state(db, f"{key}_members", str(n + 1))
                         self.progress = {"phase": "storing records", "done": n + 1, "total": len(members)}
                         time.sleep(0.02)  # let the app's own writes in between batches
                 if batch:
-                    total_changed += apply(batch, alerts=False)[0]
+                    total_changed += store_batch(batch)
                 finished = not self._stop.is_set()
             run.items = total_changed
             if finished:
                 inner.unlink(missing_ok=True)
                 shutil.rmtree(work, ignore_errors=True)
                 with get_db() as db:
+                    set_state(db, "cvelist_cpe_done", rel["tag"])       # a full read stores the CPEs too
+                    set_state(db, f"{key}_members", "0")
+                    if cpe_only:
+                        log.info("CVE List CPE refill done: %d records", total_changed)
+                        return total_changed
                     set_state(db, "cvelist_backfill_done", rel["tag"])
-                    set_state(db, "cvelist_backfill_members", "0")
                     if not get_state(db, "cvelist_last_tag", ""):
                         set_state(db, "cvelist_last_tag", f"cve_{rel['day']}_")  # the hourly catch-up starts at that midnight
                     set_state(db, "epss_day", "")          # EPSS again now, for all the CVEs that just arrived
@@ -568,7 +585,13 @@ class CveListSync:
 cvelist_sync = CveListSync()
 
 
+def _apply_cpes(records: list[dict]) -> int:
+    """CPE refill: replace the CNA / ADP CPE rows of stored records (no other field is touched)."""
+    with get_db() as db:
+        return cpe.replace_existing(db, [(r["id"], s, rows) for r in records for s, rows in (r.get("cpes") or {}).items()]) // 2
+
+
 def cleanup_download_dir(data_dir: Path) -> None:
     """Called at startup when no full download is in progress: remove a half-downloaded archive."""
-    part = data_dir / "cvelist-download" / "all.zip.zip.part"
-    part.unlink(missing_ok=True)
+    for folder in ("cvelist-download", "cvelist-cpes-download"):
+        (data_dir / folder / "all.zip.zip.part").unlink(missing_ok=True)

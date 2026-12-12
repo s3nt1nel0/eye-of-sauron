@@ -95,6 +95,7 @@ This document explains how Eye of Sauron is put together, so you can find your w
 | `combined_analytics.py` | "News articles + CVEs" widgets: runs the article and CVE queries with their own filters and merges them (KPI pair, two-series time chart, mixed list) |
 | `cve_sync.py`, `cve_classify.py` | CVE ingestion (NVD enrichment, CISA KEV, CWE / CAPEC catalogs) and classification |
 | `cvelist.py` | The official CVE List (cvelistV5): 10-minute deltas, hourly catch-up, one-time full read; CNA + CISA ADP data |
+| `cpe.py`, `cve_cpe.py` | CPE 2.3 names per CVE (table `cve_cpes`, from NVD configurations and CVE List CNA / ADP records; one-time refill) and their grouping for the CVE page |
 | `epss.py` | FIRST EPSS daily scores and history |
 | `cve_attack.py` | CVE → ATT&CK links: curated (CTID Mappings Explorer) and derived (CWE → CAPEC → ATT&CK) |
 | `advisories.py` | CISA CSAF advisories (ICS, medical, IT) |

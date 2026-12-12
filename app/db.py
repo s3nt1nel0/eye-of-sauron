@@ -297,6 +297,24 @@ CREATE TABLE IF NOT EXISTS cve_products (
 );
 CREATE INDEX IF NOT EXISTS idx_cve_products_vendor ON cve_products(vendor_key);
 
+-- 2026-12-10: the CPE 2.3 names each CVE affects (app/cpe.py). source: nvd (with version ranges; vulnerable = 0 for
+-- NVD's "running on / with" platform rows) | cna | adp (CVE List affected[].cpes, bare names). <= 300 rows per CVE+source.
+CREATE TABLE IF NOT EXISTS cve_cpes (
+    cve_id     TEXT NOT NULL REFERENCES cves(id) ON DELETE CASCADE,
+    source     TEXT NOT NULL,              -- nvd | cna | adp
+    cpe        TEXT NOT NULL,              -- the whole cpe:2.3 string, <= 300
+    part       TEXT NOT NULL,              -- a | o | h
+    vendor     TEXT NOT NULL,              -- CPE vendor field, lowercased, as written (underscores and backslash escapes kept)
+    product    TEXT NOT NULL,
+    version    TEXT NOT NULL DEFAULT '*',
+    vs_incl    TEXT NOT NULL DEFAULT '',   -- versionStartIncluding
+    vs_excl    TEXT NOT NULL DEFAULT '',
+    ve_incl    TEXT NOT NULL DEFAULT '',   -- versionEndIncluding
+    ve_excl    TEXT NOT NULL DEFAULT '',
+    vulnerable INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (cve_id, source, cpe, vs_incl, vs_excl, ve_incl, ve_excl)
+);  -- read per CVE (the CVE drawer): the primary key serves it, so no product index (add one if a CPE pivot comes)
+
 -- Classification categories (edge devices, RCE, AI/ML, ...): built-in seeds, user-editable.
 CREATE TABLE IF NOT EXISTS cve_categories (
     id          INTEGER PRIMARY KEY,

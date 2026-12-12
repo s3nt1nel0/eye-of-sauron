@@ -1,7 +1,7 @@
 """🛡 MITRE D3FEND in 🔬 Research: the D3FEND Matrix, Defensive Technique pages, and the countermeasures for an ATT&CK
 technique or for the techniques of a threat actor.
 
-Reads the Articles chat's ``d3fend_*`` tables (``app/d3fend.py``): the D3FEND ontology's Defensive Tactics, Defensive
+Reads the ``d3fend_*`` tables (``app/d3fend.py``): the D3FEND ontology's Defensive Tactics, Defensive
 Techniques and Digital Artifacts, and every inferred mapping d3fend.mitre.org shows (``d3fend_attack_map``: Defensive
 Technique → Digital Artifact ← Offensive Technique), per framework: ATT&CK Enterprise, ATT&CK for ICS, ATT&CK Mobile,
 MITRE ATLAS and SPARTA. Counts are distinct offensive techniques, as on the site. Labels are D3FEND's own terms.
