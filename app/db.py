@@ -315,6 +315,24 @@ CREATE TABLE IF NOT EXISTS cve_cpes (
     PRIMARY KEY (cve_id, source, cpe, vs_incl, vs_excl, ve_incl, ve_excl)
 );  -- read per CVE (the CVE drawer): the primary key serves it, so no product index (add one if a CPE pivot comes)
 
+-- 2026-12-16: public-exploit LISTS per CVE (app/exploit_sync.py) - names and links only, never exploit code.
+-- source: msf (Metasploit Framework module; ref = fullname, rank 0-600) | edb (Exploit-DB entry; ref = id, verified).
+CREATE TABLE IF NOT EXISTS cve_exploits (
+    cve_id     TEXT NOT NULL,
+    source     TEXT NOT NULL,              -- msf | edb
+    ref        TEXT NOT NULL,              -- msf fullname (exploit/windows/smb/ms17_010_eternalblue) | edb id
+    title      TEXT NOT NULL DEFAULT '',   -- <= 300
+    kind       TEXT NOT NULL DEFAULT '',   -- msf: exploit | auxiliary; edb: remote | local | webapps | dos ...
+    platform   TEXT NOT NULL DEFAULT '',   -- <= 40
+    rank       INTEGER,                    -- msf: 600 Excellent, 500 Great, 400 Good, 300 Normal, 200 Average, 100 Low, 0 Manual
+    verified   INTEGER,                    -- edb: 1 = verified by Exploit-DB
+    published  INTEGER,                    -- msf disclosure_date | edb date_published (epoch, UTC midnight)
+    url        TEXT NOT NULL DEFAULT '',   -- rapid7.com/db/modules/... | exploit-db.com/exploits/...
+    source_url TEXT NOT NULL DEFAULT '',   -- msf: the module file on GitHub
+    PRIMARY KEY (source, ref, cve_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ix_cve_exploits_cve ON cve_exploits(cve_id, source);
+
 -- Classification categories (edge devices, RCE, AI/ML, ...): built-in seeds, user-editable.
 CREATE TABLE IF NOT EXISTS cve_categories (
     id          INTEGER PRIMARY KEY,
@@ -834,6 +852,17 @@ CREATE TABLE IF NOT EXISTS episode_categories (
     category   TEXT NOT NULL,
     PRIMARY KEY (article_id, category)
 );
+
+-- ⏸ Where you stopped in a podcast episode or a video (shared by 🎙 Podcasts and 📺 Videos). "In progress" =
+-- position_s >= 10 AND (duration_s IS NULL OR position_s < duration_s - 30) AND articles.is_read = 0.
+-- Rows stay when an item is marked played / watched, so un-marking it resumes where you were.
+CREATE TABLE IF NOT EXISTS media_progress (
+    article_id INTEGER PRIMARY KEY REFERENCES articles(id) ON DELETE CASCADE,
+    position_s INTEGER NOT NULL,
+    duration_s INTEGER,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_media_progress_updated ON media_progress(updated_at);
 
 CREATE TABLE IF NOT EXISTS article_topics (
     article_id INTEGER NOT NULL REFERENCES articles(id) ON DELETE CASCADE,

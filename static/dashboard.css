@@ -64,6 +64,20 @@
 .widget-head .widget-actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
 .widget-titles { flex: 1; min-width: 0; }
 .widget-titles h3 { margin: 0; font-size: .95rem; font-weight: 650; }
+/* renaming in place: the title is a button that turns into a text box */
+.widget-title-btn { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; padding: 1px 4px; margin: -1px -4px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: inherit; font: inherit; text-align: left; cursor: text; }
+.widget-title-btn .wt-text { overflow-wrap: anywhere; }
+.widget-title-btn .wt-pen { font-size: .8em; font-weight: 400; color: var(--muted); opacity: 0; transition: opacity .12s; }
+.widget-title-btn:hover, .widget-title-btn:focus-visible { border-color: var(--border); background: var(--hover); outline: none; }
+.widget-title-btn:hover .wt-pen, .widget-title-btn:focus-visible .wt-pen { opacity: 1; }
+.widget-head .widget-titles:has(.widget-title-input) { flex-basis: 100%; }  /* the box gets the whole row while typing */
+.widget-title-input { width: 100%; max-width: 420px; font: inherit; font-size: .95rem; font-weight: 650; padding: 2px 6px; margin: -3px -6px; border-radius: 6px; }
+@media (pointer: coarse) {
+  .widget-title-btn { min-height: 40px; align-items: center; }
+  .widget-title-btn .wt-pen { opacity: .7; }
+  .widget-title-input { min-height: 40px; font-size: 16px; }  /* 16 px stops iOS zooming in */
+}
 .widget-sub { color: var(--muted); font-size: .76em; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .widget-actions { display: flex; gap: 2px; flex: none; }
 .icon-btn.small { width: 26px; height: 26px; font-size: 13px; }

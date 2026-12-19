@@ -132,10 +132,27 @@ def test_clnt_01_no_dangerous_dom_sinks_in_frontend():
 
 
 def test_clnt_11_12_no_message_listeners_and_no_secrets_in_storage():
-    """WSTG-CLNT-11/12: no postMessage receivers; browser storage only holds UI preferences, never tokens."""
+    """WSTG-CLNT-11/12: no postMessage receivers except the one documented below; browser storage only holds UI
+    preferences, never tokens.
+
+    The one allowed receiver: 📺 Videos' in-app player (static/sources.js, trackProgress) reads YouTube's position
+    reports. It must stay exactly one listener, and its handler must start with the origin + source check (only the
+    youtube-nocookie.com player frame it opened), parse JSON only, and use nothing but two finite numbers."""
+    allowed = {"sources.js": 1}
     for js in (ROOT / "static").glob("*.js"):
         src = js.read_text(encoding="utf-8")
-        assert "addEventListener(\"message\"" not in src and "onmessage" not in src and "WebSocket(" not in src, js.name
+        listeners = src.count("addEventListener(\"message\"")
+        assert listeners <= allowed.get(js.name, 0), f"{js.name}: unexpected postMessage receiver"
+        if listeners:
+            assert src.count('window.addEventListener("message", onMessage)') == 1, js.name
+            assert 'const YT_ORIGIN = "https://www.youtube-nocookie.com";' in src, js.name
+            handler = src[src.index("const onMessage = (e) => {"):]
+            handler = handler[:handler.index("\n    };\n")]
+            first = handler.splitlines()[1].strip()
+            assert first.startswith("if (e.origin !== YT_ORIGIN || e.source !== frame.contentWindow || typeof e.data !== \"string\""), first
+            assert "JSON.parse(e.data)" in handler and "innerHTML" not in handler and "eval(" not in handler
+            assert "Number.isFinite(info.currentTime)" in handler and "Number.isFinite(info.duration)" in handler
+        assert "onmessage" not in src and "WebSocket(" not in src, js.name
         for m in re.finditer(r"(?:localStorage|sessionStorage|store)\.(?:setItem|set)\(([^)]*)\)", src):
             assert not re.search(r"token|csrf|session|password|secret|api_?key", m.group(1), re.I), f"{js.name}: {m.group(0)}"
 

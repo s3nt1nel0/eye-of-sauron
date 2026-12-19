@@ -9,6 +9,7 @@ has its own thread). Only while CVE tracking is on (Settings → CVE tracking).
     advisories       6 h         CISA CSAF advisories changed since the last read
     capec            7 days      MITRE CAPEC + the derived CWE -> ATT&CK links
     ctid             7 days      CTID Mappings Explorer (KEV CVE -> ATT&CK)
+    msf / edb        1 day       Metasploit modules / Exploit-DB entries per CVE (lists only, never exploit code)
     articles         30 min      article -> CVE links, article environments, actor -> CVE links, ICS tactic filing
 NVD (enrichment), CISA KEV and the CWE catalog stay in app/cve_sync.py; ATT&CK in app/attack_sync.py.
 """
@@ -86,6 +87,18 @@ def _d3fend() -> int:
     return int(d3fend.sync().get("mappings", 0))  # writes its own sync_runs row ("d3fend")
 
 
+def _msf() -> int:
+    from app import exploit_sync
+
+    return exploit_sync.sync("msf")   # writes its own sync_runs row ("msf"); lists only, never exploit code
+
+
+def _edb() -> int:
+    from app import exploit_sync
+
+    return exploit_sync.sync("edb")   # writes its own sync_runs row ("edb")
+
+
 def _ghsa(stop: threading.Event | None = None) -> int:
     """GitHub Advisory Database: continue the first read (reviewed, then malware) or the daily delta.
     Only the ghsa_* tables are written - advisories never become articles."""
@@ -127,6 +140,8 @@ JOBS: dict[str, tuple[int, Callable[..., int]]] = {
     "ctid": (7 * 86400, _ctid),
     "d3fend": (7 * 86400, _d3fend),
     "ghsa": (3600, _ghsa),
+    "msf": (86400, _msf),
+    "edb": (86400, _edb),
     "articles": (1800, _articles),
 }
 
@@ -280,6 +295,7 @@ def status() -> dict:
             "backfill_done": get_state(db, "cvelist_backfill_done", ""),
             "d3fend_version": get_state(db, "d3fend_version", ""), "d3fend_note": get_state(db, "d3fend_note", ""),
             "ghsa_note": get_state(db, "ghsa_note", ""),
+            "msf_note": get_state(db, "exploits_msf_note", ""), "edb_note": get_state(db, "exploits_edb_note", ""),
             "ghsa_ecosystems": [dict(r) for r in db.execute(
                 "SELECT p.ecosystem, a.type, COUNT(DISTINCT p.ghsa_id) AS n FROM ghsa_packages p "
                 "JOIN ghsa_advisories a ON a.id = p.ghsa_id WHERE a.withdrawn IS NULL "

@@ -7,6 +7,7 @@
   if (!FW) return;
   const { api, h, fill, toast, guarded, safeUrl, safeColor, store, relTime } = FW;
   const $ = (sel) => document.querySelector(sel);
+  const LEARN_TOPS = ["Learn & Practice"];   // learning folders: a link's topic folder is preferred over its copy there
   const DEFAULTS = { view: "tree", category_id: "", kind: "", training: false, status: "", favourite: false, q: "", sort: "title" };
   const SORTS = [["title", "A–Z"], ["added", "📥 Recently added"], ["opened", "🕒 Recently opened"], ["popular", "🔥 Most opened"], ["host", "Website"]];
   const STATUS = [["", "Any status"], ["todo", "📌 To do"], ["doing", "▶ In progress"], ["done", "✅ Done"]];
@@ -118,11 +119,13 @@
         ["🔗 Links or GitHub repo links…", "Paste addresses, one per line - websites become links, GitHub repo addresses go to 📦 Repos", () => this.openAdd(null)],
         FW.repos ? ["📦 From GitHub: owners, topics, stars, gists…", "Follow a GitHub owner, a topic or someone's stars, add gists, or add repos with their GitHub options", () => this.openGitHubAdd()] : null,
         ["⇪ Import a bookmarks file…", "Your browser's bookmark export (HTML)", () => this.openImport()],
+        ["⤒ Import a Resources file…", "A file saved with ⚙ → ⤓ Export in another Eye of Sauron - merged in, nothing deleted", () => this.openImportFile()],
       ]);
       const gear = menu("res-gear", { id: "resGearBtn", class: "btn small", text: "⚙", title: "Sort again, categories, GitHub sources and token", "aria-label": "More: sort again, categories, GitHub sources" }, [
         ["↻ Sort again…", "Sort categories again and file every link and repo you didn't place yourself into the folders that fit (shows what moves first)", () => this.openSortAgain()],
         ["🗂 Categories…", "Rename, recolour, reorder, add or delete categories", () => this.openCategories()],
         FW.repos ? ["📦 GitHub sources & token…", "What you added from GitHub, check now, remove, and the optional GitHub token", () => this.openGitHubSources()] : null,
+        ["⤓ Export…", "Save the whole library as a file - for another Eye of Sauron or your browser", () => this.openExport()],
       ]);
       const hasFilterRow = listView || inRepos;
       fill(el,
@@ -1343,7 +1346,7 @@
       const t = this.tree;
       const topName = (id) => { let f = t.folder.get(id); while (f && f.parent_id) f = t.folder.get(f.parent_id); return f ? f.name : ""; };
       const fids = (r.folders || []).filter((id) => t.folder.has(id));
-      const fid = inFolder && t.folder.has(inFolder) ? inFolder : (fids.find((id) => topName(id) !== "Learn & Practice") ?? fids[0]);
+      const fid = inFolder && t.folder.has(inFolder) ? inFolder : (fids.find((id) => !LEARN_TOPS.includes(topName(id))) ?? fids[0]);
       const clear = { q: "", kind: "", training: false, status: "", favourite: false, category_id: "" };
       this.folderFilter = null;
       document.querySelectorAll("details.res-locate[open], .res-tree details[open]").forEach((d) => d.removeAttribute("open"));
@@ -1375,14 +1378,14 @@
       el.scrollIntoView({ block: "center", behavior: "smooth" });
       setTimeout(() => el.classList.remove("res-located"), 4500);
     },
-    /** The folder a link is in now (a topic folder before its Learn & Practice copy), as a path - "" if unknown. */
+    /** The folder a link is in now (a topic folder before its learning-folder copy), as a path - "" if unknown. */
     whereIs(r) {
       const t = this.tree;
       if (!t) return "";
       const fids = (r.folders || []).filter((id) => t.folder.has(id));
       if (!fids.length) return "";
       const top = (id) => { let f = t.folder.get(id); while (f && f.parent_id) f = t.folder.get(f.parent_id); return f ? f.name : ""; };
-      const fid = fids.find((id) => top(id) !== "Learn & Practice") ?? fids[0];
+      const fid = fids.find((id) => !LEARN_TOPS.includes(top(id))) ?? fids[0];
       return this.folderPath(fid).replace(/ \/ /g, " › ") + (fids.length > 1 ? ` (+${fids.length - 1})` : "");
     },
     async refreshTreeAll() { this.tree = null; this.relations = null; await this.refreshAll(); },
@@ -1806,6 +1809,121 @@
           keepFolders, " Keep my folders and subfolders"),
         h("label", { class: "repo-tick" }, "Also put them all in category ", cat),
         h("p", { class: "muted small", text: "The file goes only to this app - nothing is sent anywhere else, and no page is visited." }),
+        step, out, err,
+        h("div", { class: "form-actions" },
+          h("button", { type: "button", class: "btn", text: "Close", onclick: () => dlg.close() }), go)));
+    },
+
+    /** ⚙ → ⤓ Export: the whole library as a file - JSON (for ⤒ Import into another Eye of Sauron) or browser bookmarks. */
+    openExport() {
+      const withRepos = h("input", { type: "checkbox", checked: true });
+      const out = h("p", { class: "small", "aria-live": "polite" });
+      const save = async (fmt) => {
+        fill(out, "Preparing the file…");
+        const blob = await guarded(() => api("GET", `/resources/export?format=${fmt}&repos=${withRepos.checked}`, undefined, { blob: true }));
+        if (!blob) { fill(out); return; }
+        const day = new Date().toISOString().slice(0, 10);
+        const url = URL.createObjectURL(blob);
+        const a = h("a", { href: url, download: `eos-resources-${day}.${fmt}` });
+        document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        fill(out, h("span", { class: "status-ok", text: `✓ Saved eos-resources-${day}.${fmt} to your downloads.` }));
+      };
+      this.dialog("Export Resources", (dlg) => h("div", { class: "form source-wizard" },
+        h("div", { class: "sd-head" }, h("h3", { text: "⤓ Export Resources" }), h("button", { type: "button", class: "icon-btn", "aria-label": "Close", text: "✕", onclick: () => dlg.close() })),
+        h("p", { class: "small", text: "Save your whole library - folders, links, notes, what each is for, ★ favourites and categories - as a file." }),
+        h("label", { class: "repo-tick", title: "Each repo is saved by name with its folders and notes; the other app fetches its details from GitHub again" }, withRepos, " Include 📦 repos"),
+        h("div", { class: "res-export-choices" },
+          h("button", { type: "button", class: "btn primary", text: "⤓ Eye of Sauron file (.json)", title: "Everything, for ⤒ Import into another Eye of Sauron (e.g. your server)", onclick: () => save("json") }),
+          h("button", { type: "button", class: "btn", text: "⤓ Browser bookmarks (.html)", title: "Folders and links any browser can import (notes and categories aren't part of bookmarks)", onclick: () => save("html") })),
+        h("ul", { class: "small muted src-notes" },
+          h("li", { text: "Eye of Sauron file: open the other app → 🔗 Resources → ＋ → ⤒ Import a Resources file. It merges: nothing there is deleted or overwritten, and links it already has aren't added twice." }),
+          h("li", { text: "Browser bookmarks: Chrome / Edge / Firefox → Bookmarks manager → Import bookmarks (HTML)." }),
+          h("li", { text: "The file holds your own notes - keep it somewhere private." })),
+        out,
+        h("div", { class: "form-actions" }, h("button", { type: "button", class: "btn", text: "Close", onclick: () => dlg.close() }))));
+    },
+
+    /** ＋ → ⤒ Import a Resources file (from ⤓ Export): preview, untick folders, then merge. */
+    openImportFile() {
+      const file = h("input", { type: "file", accept: ".json,application/json", "aria-label": "Resources file" });
+      const withRepos = h("input", { type: "checkbox", checked: true });
+      const step = h("div", { class: "small" });
+      const out = h("div", { class: "small", "aria-live": "polite" });
+      const err = h("p", { class: "error small" });
+      const go = h("button", { type: "submit", class: "btn primary", text: "Next: check what's in it ›" });
+      let content = null;
+      let boxes = [];
+      const key = (p) => p.join("\u0001");
+      const under = (p, q) => p.length > q.length && key(p.slice(0, q.length)) === key(q);   // p is inside q
+      const skipList = () => boxes.filter((b) => !b.box.checked).map((b) => b.fo.path).filter((p, _, all) => !all.some((o) => under(p, o)));
+      const preview = async () => {
+        const pv = await api("POST", "/resources/import-file", { content, preview: true, include_repos: withRepos.checked, skip_folders: skipList() });
+        return pv;
+      };
+      const summary = h("p");
+      const showSummary = (pv) => {
+        fill(summary, h("strong", { text: `${pv.links_new.toLocaleString()} new link(s)` }), ` of ${pv.links.toLocaleString()}`,
+          withRepos.checked ? `, ${pv.repos_new.toLocaleString()} new repo(s) of ${pv.repos.toLocaleString()}` : "",
+          `, ${pv.folders_new.toLocaleString()} new folder(s). `,
+          pv.left_out ? `${pv.left_out.toLocaleString()} left out with unticked folders. ` : "",
+          pv.unreadable ? `${pv.unreadable.toLocaleString()} entr${pv.unreadable === 1 ? "y" : "ies"} skipped (not a web link or repo name). ` : "",
+          withRepos.checked && pv.repos_new > pv.repo_sources_left ? h("span", { class: "error", text: `Only ${pv.repo_sources_left} more repo(s) fit in 📦 Repos - the rest are skipped.` }) : "");
+      };
+      const showFolders = (pv) => {
+        boxes = pv.tree.map((fo) => ({ fo, box: h("input", { type: "checkbox", checked: true }) }));
+        let timer = 0;
+        const recount = () => { clearTimeout(timer); timer = setTimeout(async () => { try { showSummary(await preview()); } catch (ex) { err.textContent = ex.message; } }, 300); };
+        boxes.forEach(({ fo, box }) => box.addEventListener("change", () => {
+          if (box.checked) boxes.filter((b) => under(fo.path, b.fo.path)).forEach((b) => { b.box.checked = true; });
+          else boxes.filter((b) => under(b.fo.path, fo.path)).forEach((b) => { b.box.checked = false; });
+          recount();
+        }));
+        withRepos.addEventListener("change", recount);
+        fill(step,
+          h("p", null, `The file has ${pv.tree.length.toLocaleString()} folder(s). Untick any you don't want here - links and repos in them are left out (one that is also in a ticked folder still comes, into that folder). ✓ = a folder this app already has.`),
+          h("div", { class: "res-cat-row" },
+            h("button", { type: "button", class: "btn small", text: "Tick all", onclick: () => { boxes.forEach((b) => { b.box.checked = true; }); recount(); } }),
+            h("button", { type: "button", class: "btn small", text: "Untick all", onclick: () => { boxes.forEach((b) => { b.box.checked = false; }); recount(); } })),
+          summary,
+          h("ul", { class: "res-cat-list res-import-folders" }, boxes.map(({ fo, box }) => h("li", { style: { "padding-left": `${Math.min(fo.depth, 8) * 18}px` } },
+            h("label", null, box, ` 📁 ${fo.name} `, h("span", { class: "muted", text: `(${fo.count.toLocaleString()})${fo.exists ? " ✓" : ""}` }))))));
+        showSummary(pv);
+        go.textContent = "⤒ Import";
+      };
+      this.dialog("Import a Resources file", (dlg) => h("form", { class: "form source-wizard", onsubmit: async (e) => {
+        e.preventDefault();
+        err.textContent = "";
+        try {
+          if (content === null) {                                  // step 1 → 2: what's in it (nothing saved yet)
+            const f = file.files && file.files[0];
+            if (!f) { err.textContent = "Choose the file you exported first."; return; }
+            if (f.size > 5 * 1024 * 1024) { err.textContent = "That file is too big for this app's upload limit (5 MB; EOS_MAX_OPML_BYTES raises it)."; return; }
+            content = await f.text();
+            fill(out, h("p", { class: "muted", text: "Reading the file…" }));
+            let pv;
+            try { pv = await preview(); } catch (ex) { content = null; throw ex; }
+            file.disabled = true;
+            fill(out);
+            showFolders(pv);
+            return;
+          }
+          go.disabled = true;
+          fill(out, h("p", { class: "muted", text: "Importing…" }));
+          const r = await api("POST", "/resources/import-file", { content, preview: false, include_repos: withRepos.checked, skip_folders: skipList() });
+          fill(step);
+          this.tree = null;
+          fill(out, h("p", { class: "status-ok", text: `✓ ${r.links_added.toLocaleString()} link(s) added, ${r.links_merged.toLocaleString()} already here (filed into the file's folders too), ${r.folders_made.toLocaleString()} folder(s) made${withRepos.checked ? `, ${r.repos_added.toLocaleString()} repo(s) sent to 📦 Repos` : ""}${r.relations_added ? `, ${r.relations_added} folder connection(s)` : ""}.` }),
+            r.repo_list_full ? h("p", { class: "error", text: "📦 Repos is full (1,000 sources) - some repos weren't added." }) : null,
+            r.repos_added ? h("p", { class: "muted", text: "New repos fill in as the Repos sync fetches them from GitHub." }) : null);
+          go.hidden = true;
+          this.refreshAll();
+        } catch (ex) { fill(out); err.textContent = ex.message; go.disabled = false; }
+      } },
+        h("div", { class: "sd-head" }, h("h3", { text: "⤒ Import a Resources file" }), h("button", { type: "button", class: "icon-btn", "aria-label": "Close", text: "✕", onclick: () => dlg.close() })),
+        h("p", { class: "small", text: "Bring in a file made with ⚙ → ⤓ Export in another Eye of Sauron (e.g. from your PC to your server). It merges: missing folders are made, links you already have just get the file's folders, and nothing here is deleted or overwritten." }),
+        file,
+        h("label", { class: "repo-tick" }, withRepos, " Include 📦 repos"),
         step, out, err,
         h("div", { class: "form-actions" },
           h("button", { type: "button", class: "btn", text: "Close", onclick: () => dlg.close() }), go)));

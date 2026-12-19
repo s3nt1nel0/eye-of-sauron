@@ -343,9 +343,11 @@
         h("button", { type: "button", class: "icon-btn small danger", title: "Remove", "aria-label": "Remove widget", text: "✕", onclick: () => removeWidget(idx) }),
       ] : null);
     if (w.height) { body.style.height = `${w.height}px`; body.style.maxHeight = "none"; body.classList.add("fixed-height"); }
+    const titleH = h("h3", { class: "widget-title" });
     const head = h("header", { class: "widget-head" },
-      h("div", { class: "widget-titles" }, h("h3", { text: w.title }), h("div", { class: "widget-sub", text: describe(q) })),
+      h("div", { class: "widget-titles" }, titleH, h("div", { class: "widget-sub", text: describe(q) })),
       actions);
+    titleView(titleH, head, w, idx);
     const section = h("section", { class: `widget type-${w.query.type}${isCve ? " dataset-cves" : ""}` }, head, body);
     if (st.edit) widgetDrag(section, head, idx);
     section.style.setProperty("--w", String(widthOf(w)));  // width as % of the row (CSS flex-basis)
@@ -353,6 +355,51 @@
     if (st.edit) addResizeHandles(section, body, w, idx);
     loadWidget(entry);
     return section;
+  }
+
+  // ===================================================================== renaming a widget in place
+  /** The title is a button: click (or Enter) turns it into a text box. Enter or leaving the box saves,
+   *  Esc cancels. Only the title is sent back; the widget keeps its data and isn't reloaded. */
+  function titleView(titleH, head, w, idx) {
+    fill(titleH, h("button", { type: "button", class: "widget-title-btn", title: "Rename this widget",
+      "aria-label": `${w.title} (rename)`, onclick: () => titleEdit(titleH, head, w, idx) },
+      h("span", { class: "wt-text", text: w.title }), h("span", { class: "wt-pen", "aria-hidden": "true", text: "✎" })));
+  }
+
+  function titleEdit(titleH, head, w, idx) {
+    const wasDraggable = head.draggable;
+    head.draggable = false;  // edit mode drags by the title bar; that would steal text selection in the box
+    const input = h("input", { type: "text", class: "widget-title-input", maxlength: 100, value: w.title, "aria-label": "Widget title" });
+    let done = false;
+    const finish = async (save) => {
+      if (done) return;
+      done = true;
+      head.draggable = wasDraggable;
+      const v = input.value.trim().replace(/\s+/g, " ");
+      if (!save || !v || v === w.title) { titleView(titleH, head, w, idx); return; }
+      titleView(titleH, head, { ...w, title: v }, idx);  // show the new name at once
+      await renameWidget(idx, w.id, v);
+      titleView(titleH, head, w, idx);                     // saved: the new name; failed: the old one
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); finish(true); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); }
+    });
+    input.addEventListener("blur", () => finish(true));
+    fill(titleH, input);
+    input.focus();
+    input.select();
+  }
+
+  async function renameWidget(idx, id, title) {
+    const d = st.current;
+    const target = d.widgets[idx] && d.widgets[idx].id === id ? d.widgets[idx] : d.widgets.find((x) => x.id === id);
+    if (!target) return false;
+    const before = target.title;
+    target.title = title;  // the card's own widget object, so drawers and later saves see the new name
+    const res = await guarded(() => api("PUT", `/dashboards/${d.id}`, { name: d.name, position: d.position, widgets: d.widgets }), "Renamed");
+    if (!res) { target.title = before; return false; }
+    return true;  // no re-render: the other widgets keep their loaded data
   }
 
   // ===================================================================== drag-resizing widgets (edit mode)

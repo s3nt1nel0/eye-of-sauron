@@ -100,6 +100,10 @@ This document explains how Eye of Sauron is put together, so you can find your w
 | `cve_attack.py` | CVE → ATT&CK links: curated (CTID Mappings Explorer) and derived (CWE → CAPEC → ATT&CK) |
 | `advisories.py` | CISA CSAF advisories (ICS, medical, IT) |
 | `ghsa.py` | GitHub Advisory Database (reviewed + malware), budget-aware, resumable |
+| `research_ghsa.py` | 📦 Advisories views: lists, facets, packages, advisory and package pages, the CVE's advisories (cached facets) |
+| `exploit_sync.py`, `cve_exploits.py` | Daily Metasploit / Exploit-DB lists (names and links only, table `cve_exploits`) and their use on CVE lists and pages |
+| `cve_lookup.py` | In-memory type-ahead lists for the CWE, vendor and product filters |
+| `resources_io.py`, `video_transfer.py`, `podcast_opml.py` | Export and merging import of Resources (.json / bookmarks), Videos (OPML + `eos:library`) and Podcasts (OPML) |
 | `d3fend.py` | MITRE D3FEND ontology and mappings (weekly) |
 | `mitre_details.py` | CWE / CAPEC detail sections, keeping MITRE's paragraphs, code boxes and lists |
 | `cve_env.py`, `cve_links.py` | Environment relevance per CVE / article; article ↔ CVE and actor ↔ CVE links |

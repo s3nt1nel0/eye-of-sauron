@@ -25,7 +25,7 @@ It runs on your own computer or server ("self-hosted"), so your data stays with 
 
 ## The nine screens
 
-Press **☰** at the top left (or the key `t`) to open the tab menu and pick one; the open tab's name sits next to the logo.
+The tabs are always on screen as an **icon bar** down the left edge: click an icon to open that tab (point at it to see its name). Press **☰** at the top left (or the key `t`) to widen the bar and see the names; the open tab's name also sits next to the logo.
 Press **Ctrl+K** / **⌘K** anywhere to jump straight to a saved site:
 
 | Screen | What it's for |
@@ -132,7 +132,7 @@ Eye of Sauron only *reads* the mailbox: it never marks emails as read, moves or 
 | `o` | open the original |
 | `/` | search |
 | `d` | switch between Reader and Dashboards |
-| `t` | open / close the tab menu (☰) |
+| `t` | show / hide the tab names (☰) |
 
 ---
 
@@ -329,6 +329,21 @@ An article counts for the group whichever name it uses.
   takes about 40 hours, in small steps. With a free read-only GitHub token (Repos → ⚙ Sources) it takes minutes. After
   that it checks once a day.
 - See **Settings → CVE tracking → Sources → GitHub Advisory Database** for progress and counts per ecosystem.
+- **Where to read it: 🔬 Research → 📦 Advisories.**
+  - **🛡 GitHub-reviewed** and **☣ Malware** tabs list the newest first, with filters (ecosystem, severity, CVSS, EPSS,
+    actively exploited, with a CVE, date, show withdrawn), search and sort. A **New** tag marks what's new since your
+    last visit.
+  - **📦 Packages** shows each package's advisories, CVEs and whether a fix exists.
+  - Click an advisory for its page: which versions are affected, which version fixes it, the description and links.
+  - Each advisory shows its CVE, and every CVE's details list its **GitHub advisories**.
+
+### Public exploits (🔎 CVEs)
+- The **Public exploits** column shows whether a CVE has a **Metasploit** module (and its rank) or an **Exploit-DB**
+  entry (✔ = verified by Exploit-DB). The **Public exploit** filter keeps only those. A CVE's page lists them with
+  links to rapid7.com/db and exploit-db.com.
+- Only the lists are downloaded, once a day: names, dates and links. **No exploit code** is ever downloaded or stored.
+- The **Weakness (CWE)**, **Vendor** and **Product** filters are type-ahead: type a number, part of a name or a
+  short term like `xss` or `sqli`.
 
 ### MITRE D3FEND (defences)
 - The app keeps a copy of **MITRE D3FEND**, MITRE's catalogue of defensive techniques. It has 7 tactics (Model, Harden,
@@ -838,3 +853,28 @@ Only people who can log in. Eye of Sauron is single-user: one admin account, plu
 **Following people on LinkedIn, X, Instagram…** (👥 Socials → ＋): paste their normal profile link. X, Instagram, Threads, TikTok, Facebook pages and LinkedIn *company* pages work through the RSSHub bridge (set up once in Settings → Integrations → X). LinkedIn *personal* profiles can't be followed by any app; save their posts with **＋ Add post** instead.
 
 **Saving one post** (👥 Socials → ＋): paste the link. X, Reddit, Bluesky, Mastodon, TikTok and Threads posts are read automatically. For LinkedIn, Instagram and Facebook, also paste the post's text (open the post, select the text, copy). Press ✨ on a post for an AI summary.
+
+## Moving your data to another Eye of Sauron
+
+Use this to copy your library from one app to another, for example from your PC to a home server. Every import shows
+what it will add first, and only adds: nothing is deleted or overwritten, and importing the same file twice adds nothing.
+
+- **🔗 Resources:** ⚙ → **⤓ Export…** → *Eye of Sauron file (.json)* (tick **Include 📦 repos** to take repos too).
+  On the other app: ＋ → **⤒ Import a Resources file…**, untick any folder you don't want, then **⤒ Import**.
+  *Browser bookmarks (.html)* exports for Chrome, Edge or Firefox instead.
+- **📺 Videos:** Channels ▾ (nothing ticked) → **⤓ Export**. On the other app: Channels ▾ → **⤒ Import…**. Groups,
+  ★ / ✓ marks, saved videos and your topics come along. Tick *load older videos* to fill in the new channels' past
+  videos (needs a YouTube key).
+- **🎙 Podcasts:** ＋ → **⤓ Export my podcasts…** saves a standard podcast list (OPML) that any podcast app can read;
+  tick *Include played & starred episodes* to carry those too. On the other app: ＋ → **⇪ Import a podcast list…**. It
+  also takes lists exported from other podcast apps.
+
+## ⏸ In progress (Videos and Podcasts)
+- The app remembers where you stopped in a video or episode, on the server, so you can carry on from another device.
+  A thin bar on the picture shows how far you got.
+- **Status → ⏸ In progress** lists what you started (at least 10 seconds in) but haven't finished. Reaching the last
+  30 seconds marks it watched or played.
+
+## Renaming a dashboard widget
+- In 📊 Dashboards, click a widget's title (a ✎ appears when you point at it), type the new name and press **Enter**.
+  **Esc** keeps the old name.

@@ -537,3 +537,154 @@ def test_renamed_repo_keeps_its_topics(authed, monkeypatch):
     assert authed.get("/api/v1/resources/repos").json()["links"] == [[fid, rid]]
     with get_db() as db:
         assert [r[0] for r in db.execute("SELECT full_name FROM resource_folder_repos")] == ["microsoft/Sysmon-Linux"]
+
+
+# ---------------------------------------------------------------- ⤓ export / ⤒ import (move a library to another app)
+def _library(authed):
+    """Two folders with a link each, a sub-folder, a repo, a connection and a note."""
+    mk = lambda name, parent=None: authed.post("/api/v1/resources/folders", json={"name": name, **({"parent_id": parent} if parent else {})}).json()["id"]  # noqa: E731
+    off = mk("Offensive")
+    recon = mk("Recon", off)
+    dfir = mk("DFIR")
+    authed.post("/api/v1/resources/batch", json={"lines": ["Nmap book | https://nmap.org/book/", "https://github.com/nmap/nmap"], "folder_id": recon})
+    authed.post("/api/v1/resources/batch", json={"lines": ["KAPE | https://www.kroll.com/kape"], "folder_id": dfir})
+    rid = next(i["id"] for i in authed.get("/api/v1/resources?q=Nmap%20book").json()["items"])
+    authed.patch(f"/api/v1/resources/{rid}", json={"notes": "read ch. 15", "favourite": True})
+    authed.post("/api/v1/resources/relations", json={"a": recon, "b": dfir, "note": "both"})
+    return off, recon, dfir
+
+
+def test_export_json_and_bookmarks(authed, monkeypatch):
+    from app import github
+    monkeypatch.setattr(github.repo_sync, "maybe_start", lambda: None)
+    _library(authed)
+    r = authed.get("/api/v1/resources/export?format=json")
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"] and r.headers["cache-control"] == "no-store"
+    data = r.json()
+    assert data["format"] == "eos-resources" and data["version"] == 1
+    assert ["Offensive", "Recon"] in data["folders"] and data["folders"].index(["Offensive"]) < data["folders"].index(["Offensive", "Recon"])
+    book = next(ln for ln in data["links"] if ln["url"] == "https://nmap.org/book/")
+    assert book["folders"] == [["Offensive", "Recon"]] and book["notes"] == "read ch. 15" and book["favourite"] and book["keep"]
+    assert any(rp["full_name"] == "nmap/nmap" and rp["folders"] == [["Offensive", "Recon"]] for rp in data["repos"])
+    assert data["relations"] == [{"a": ["Offensive", "Recon"], "b": ["DFIR"], "note": "both"}]
+    assert "id" not in book and all("id" not in f for f in data["links"])       # paths, never database ids
+    assert authed.get("/api/v1/resources/export?format=json&repos=false").json()["repos"] == []
+    h = authed.get("/api/v1/resources/export?format=html")
+    assert h.status_code == 200 and h.text.startswith("<!DOCTYPE NETSCAPE-Bookmark-file-1>")
+    assert '<H3 ADD_DATE="' in h.text and "https://github.com/nmap/nmap" in h.text
+    # what it writes, a browser (and our own bookmark import) can read back with the folders
+    items = resources.parse_bookmarks(h.text)
+    assert any(it["url"] == "https://nmap.org/book/" and it["trail"].endswith("Offensive / Recon") for it in items)
+
+
+def test_export_escapes_html(authed):
+    authed.post("/api/v1/resources/folders", json={"name": "<b>x</b>"})
+    authed.post("/api/v1/resources/batch", json={"lines": ['<img src=x onerror=alert(1)> | https://evil.example/"><script>']})
+    h = authed.get("/api/v1/resources/export?format=html").text
+    assert "<script>" not in h and "<img" not in h and "<b>x</b>" not in h and "&lt;b&gt;x&lt;/b&gt;" in h
+
+
+def test_import_file_round_trip_merges(authed, client, monkeypatch):
+    from app import github
+    monkeypatch.setattr(github.repo_sync, "maybe_start", lambda: None)
+    _library(authed)
+    content = authed.get("/api/v1/resources/export?format=json").text
+    # into an empty library: everything back, folders by name, the repo queued, the connection kept
+    for f in authed.get("/api/v1/resources/folders").json()["folders"]:
+        if f["parent_id"] is None:
+            authed.delete(f"/api/v1/resources/folders/{f['id']}?with_links=true")
+    for it in authed.get("/api/v1/resources?limit=500").json()["items"]:
+        authed.delete(f"/api/v1/resources/{it['id']}")
+    pv = authed.post("/api/v1/resources/import-file", json={"content": content}).json()
+    assert pv["links"] == 2 and pv["links_new"] == 2 and pv["folders_new"] == 3 and pv["repos"] == 1
+    assert authed.get("/api/v1/resources?limit=500").json()["items"] == []          # a preview saves nothing
+    out = authed.post("/api/v1/resources/import-file", json={"content": content, "preview": False}).json()
+    assert out["links_added"] == 2 and out["folders_made"] == 3 and out["relations_added"] == 1
+    book = next(i for i in authed.get("/api/v1/resources?q=Nmap%20book").json()["items"])
+    assert book["notes"] == "read ch. 15" and book["favourite"] and book["keep"] and book["folders"]
+    # the same file again: nothing twice
+    again = authed.post("/api/v1/resources/import-file", json={"content": content, "preview": False}).json()
+    assert again["links_added"] == 0 and again["links_merged"] == 2 and again["folders_made"] == 0 and again["relations_added"] == 0
+    names = [f["name"] for f in authed.get("/api/v1/resources/folders").json()["folders"]]
+    assert sorted(names) == ["DFIR", "Offensive", "Recon"]
+    # an existing link keeps its own notes (the file only fills empty ones)
+    authed.patch(f"/api/v1/resources/{book['id']}", json={"notes": "mine"})
+    authed.post("/api/v1/resources/import-file", json={"content": content, "preview": False})
+    assert authed.get("/api/v1/resources?q=Nmap%20book").json()["items"][0]["notes"] == "mine"
+
+
+def test_import_file_leaves_out_unticked_folders_and_repos(authed, monkeypatch):
+    from app import github
+    monkeypatch.setattr(github.repo_sync, "maybe_start", lambda: None)
+    data = {"format": "eos-resources", "version": 1, "folders": [["Personal"], ["Cyber", "Labs"]],
+            "links": [{"url": "https://bank.example/", "title": "Bank", "folders": [["Personal"]]},
+                      {"url": "https://lab.example/", "title": "Lab", "folders": [["Cyber", "Labs"]]}],
+            "repos": [{"full_name": "owner/tool", "folders": [["Cyber", "Labs"]]}]}
+    import json as _json
+    out = authed.post("/api/v1/resources/import-file", json={"content": _json.dumps(data), "preview": False,
+                                                             "skip_folders": [["Personal"]], "include_repos": False}).json()
+    assert out["links_added"] == 1 and out["repos_added"] == 0
+    assert [i["title"] for i in authed.get("/api/v1/resources?limit=50").json()["items"]] == ["Lab"]
+    assert "Personal" not in [f["name"] for f in authed.get("/api/v1/resources/folders").json()["folders"]]
+
+
+def test_import_file_refuses_bad_and_hostile_files(authed, client):
+    import json as _json
+    post = lambda content, **kw: authed.post("/api/v1/resources/import-file", json={"content": content, **kw})  # noqa: E731
+    assert post("not json").status_code == 422
+    assert post(_json.dumps({"format": "something-else"})).status_code == 422
+    assert post(_json.dumps({"format": "eos-resources", "version": 99})).status_code == 422
+    assert post(_json.dumps({"format": "eos-resources", "version": 1, "links": "x"})).status_code == 422
+    assert post("[" * 5000 + "]" * 5000).status_code == 422                          # deep nesting: refused, no crash
+    data = {"format": "eos-resources", "version": 1, "folders": [["ok"], ["a" * 500], [""], "x", ["l"] * 40],
+            "links": [{"url": "javascript:alert(1)", "title": "x"}, {"url": "https://user:pw@site.example/", "title": "x"},
+                      {"url": "file:///etc/passwd"}, {"url": "https://fine.example/", "title": "<script>alert(1)</script>",
+                                                      "kind": "evil", "status": "pwned", "folders": [["ok"]]}],
+            "repos": [{"full_name": "../../etc"}, {"full_name": "a/b/c/d"}, {"full_name": "good/repo"}]}
+    from app.security import reset_rate_limits
+    reset_rate_limits()                                                              # (6 imports a minute)
+    pv = post(_json.dumps(data)).json()
+    assert pv["links"] == 1 and pv["unreadable"] >= 3 and pv["repos"] == 1
+    out = post(_json.dumps(data), preview=False).json()
+    assert out["links_added"] == 1
+    row = authed.get("/api/v1/resources?q=fine").json()["items"][0]
+    assert row["kind"] == "site" and row["status"] is None                          # unknown values fall back
+    assert all(len(f["name"]) <= 120 for f in authed.get("/api/v1/resources/folders").json()["folders"])
+    # write needs sign-in + CSRF; reading the export needs sign-in
+    token = authed.headers.pop("X-CSRF-Token")
+    assert authed.post("/api/v1/resources/import-file", json={"content": "{}"}).status_code == 403
+    authed.headers["X-CSRF-Token"] = token
+    authed.post("/api/v1/auth/logout")
+    assert client.get("/api/v1/resources/export").status_code == 401
+
+
+def test_import_file_brings_github_docs_and_gists(authed, monkeypatch):
+    """📦 Repos also holds GitHub docs pages and gists; they travel by address / id and are queued like ＋ Add would."""
+    from app import github, resources_io
+    monkeypatch.setattr(github.repo_sync, "maybe_start", lambda: None)
+    import json as _json
+    doc = "https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files"
+    data = {"format": "eos-resources", "version": 1, "folders": [["Git"]],
+            "repos": [{"kind": "doc", "source": doc, "full_name": "doc:whatever", "folders": [["Git"]]},
+                      {"kind": "gist", "source": "0123456789abcdef0123", "folders": [["Git"]]},
+                      {"kind": "doc", "source": "javascript:alert(1)"}, {"kind": "gist", "source": "../x"}]}
+    out = authed.post("/api/v1/resources/import-file", json={"content": _json.dumps(data), "preview": False}).json()
+    assert out["repos_added"] == 2
+    from app.db import get_db
+    with get_db() as db:
+        kinds = sorted(r[0] for r in db.execute("SELECT kind FROM repo_sources"))
+        filed = {r[0] for r in db.execute("SELECT full_name FROM resource_folder_repos")}
+    assert kinds == ["doc", "gist"]
+    assert resources_io.source_name("doc", github.parse_input(doc)[1]) in filed and "gist:0123456789abcdef0123" in filed
+    # and they come back out of an export with their address
+    rp = authed.get("/api/v1/resources/export").json()["repos"]
+    assert {(r["kind"], r.get("source")) for r in rp} >= {("gist", "0123456789abcdef0123")}
+
+
+def test_import_file_previews_have_their_own_limit(authed):
+    """Unticking folders re-runs the preview: many previews are fine, the real import stays at 6 a minute."""
+    import json as _json
+    content = _json.dumps({"format": "eos-resources", "version": 1, "links": [{"url": "https://a.example/"}]})
+    assert all(authed.post("/api/v1/resources/import-file", json={"content": content}).status_code == 200 for _ in range(20))
+    codes = [authed.post("/api/v1/resources/import-file", json={"content": content, "preview": False}).status_code for _ in range(8)]
+    assert codes[:6] == [200] * 6 and 429 in codes[6:]

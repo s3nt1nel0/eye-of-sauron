@@ -1294,7 +1294,8 @@
                   ["🗓️ Retention…", () => openKeepDialog(`${chans.length} channels`, feedsOf(chans), refreshAll)],
                   ["🗑️ Remove", () => this.removeChannels(chans), true]];
               }
-              return chans.length ? [] : [["🗓️ Retention for all channels…", () => openKeepDialog(`all ${m.channels.length} channels`, feedsOf(m.channels), refreshAll)]];
+              return chans.length ? [] : [["🗓️ Retention for all channels…", () => openKeepDialog(`all ${m.channels.length} channels`, feedsOf(m.channels), refreshAll)],
+                ["⤓ Export", () => exportVideos()], ["⤒ Import…", () => openImportVideos(refreshAll)]];
             },
             // no full redraw here: that would close the dropdown while you tick several channels
             onChange: (keys) => { f.channels = keys; this.save(); this.reload(); } }),
@@ -1326,8 +1327,8 @@
             onChange: (ids, match) => { f.topic_ids = ids; f.topic_match = match; this.save(); this.syncChips(); this.reload(); } }),
           select("length", "Length", [["any", "Length"], ["short", "Shorts (≤3 min)"], ["medium", "3–20 min"], ["long", "Over 20 min"]]),
           (() => {
-            const s = h("select", { "aria-label": "Status", class: "lib-state", title: "Status: all, unwatched, watched or starred videos" },
-              [["all", "Status"], ["unwatched", "Unwatched"], ["watched", "✓ Watched"], ["starred", "★ Starred"]]
+            const s = h("select", { "aria-label": "Status", class: "lib-state", title: "Status: all, unwatched, in progress, watched or starred videos" },
+              [["all", "Status"], ["unwatched", "Unwatched"], ["progress", "⏸ In progress"], ["watched", "✓ Watched"], ["starred", "★ Starred"]]
                 .map(([v, l]) => h("option", { value: v, text: l, selected: f.state === v })));
             s.addEventListener("change", () => {
               f.state = s.value;
@@ -1362,7 +1363,7 @@
     },
 
     async refreshStarCount() {
-      for (const [state, label] of [["starred", "★ Starred"], ["watched", "✓ Watched"]]) {
+      for (const [state, label] of [["progress", "⏸ In progress"], ["starred", "★ Starred"], ["watched", "✓ Watched"]]) {
         const res = await api("GET", `/library/videos?state=${state}&limit=1`).catch(() => null);
         const opt = document.querySelector(`#libraryView select.lib-state option[value="${state}"]`);
         if (opt && res) opt.textContent = `${label} (${res.total.toLocaleString()})`;
@@ -2241,7 +2242,8 @@
       const thumb = safeUrl(v.thumbnail) || (v.video_id ? `https://i.ytimg.com/vi/${encodeURIComponent(v.video_id)}/hqdefault.jpg` : null);
       const open = async () => {  // plays in the app; YouTube in a new tab only if the video can't be embedded
         if (this.videoSelecting && this.filters.view !== "groups") { this.toggleVideo(v, !this.videoSel.has(v.id)); return; }  // ☑ Select: a click ticks it
-        if (!playVideo(v, card) && url) window.open(url, "_blank", "noopener,noreferrer");
+        if (playVideo(v, card)) return;  // in the app: ⏸ its progress is saved, and it is ✓ watched once you reach the end
+        if (url) window.open(url, "_blank", "noopener,noreferrer");
         if (!v.is_read) { v.is_read = true; card.classList.add("watched"); api("PATCH", `/articles/${v.id}`, { is_read: true }).catch(() => {}); }
       };
       const star = h("button", { type: "button", class: `icon-btn${v.is_starred ? " on" : ""}`, title: "Star", "aria-label": "Star", text: v.is_starred ? "★" : "☆", onclick: async () => {
@@ -2270,6 +2272,18 @@
         h("button", { type: "button", class: "lib-group-badge", title: `Open ${g.name}`, text: `${g.id.startsWith("p:") ? "▶" : "🗂️"} ${g.name}`,
           onclick: () => { this.filters.view = "groups"; this.openGroup = g.id; this.save(); this.renderShell(); this.reload(); } }));
       const groupsRow = h("div", { class: "lib-groups-row" }, badges());
+      // ⏸ how far you got (a thin bar along the bottom of the picture, like YouTube's)
+      const progressBar = h("span", { class: "lib-progress", hidden: true }, h("span"));
+      const drawProgress = () => {
+        const dur = v.duration_s, pos = v.progress_s;
+        const show = Boolean(pos >= 10 && dur && !v.is_read);
+        progressBar.hidden = !show;
+        if (show) {
+          progressBar.firstChild.style.width = `${Math.min(100, Math.max(2, (pos / dur) * 100)).toFixed(1)}%`;
+          progressBar.title = `⏸ ${fmtDuration(pos)} of ${fmtDuration(dur)} watched`;
+        }
+      };
+      drawProgress();
       // More / Less: the whole title, and the description (fetched once, shown as plain text with its links)
       const desc = h("div", { class: "lib-desc", hidden: true });
       const moreBtn = h("button", { type: "button", class: "link-btn lib-more-btn", text: "More ▾", "aria-expanded": "false",
@@ -2296,6 +2310,7 @@
         h("button", { type: "button", class: "lib-thumb", "aria-label": `Watch ${v.title}`, onclick: open },
           showImages && thumb ? h("img", { src: thumb, alt: "", loading: "lazy", referrerpolicy: "no-referrer" }) : h("span", { class: "lib-noimg", text: "▶" }),
           v.duration_s != null ? h("span", { class: "lib-dur", text: fmtDuration(v.duration_s) }) : null,
+          progressBar,
           opts.number ? h("span", { class: "lib-num", text: String(opts.number) }) : null),
         h("div", { class: "lib-body" },
           h("a", { class: "lib-title", href: url || "#", target: "_blank", rel: "noopener noreferrer", text: v.title,
@@ -2327,6 +2342,16 @@
               onclick: async () => { if (await guarded(() => api("DELETE", `/library/groups/${opts.inGroup}/videos/${v.id}`), "Removed from the group")) card.remove(); } }) : null,
             h("button", { type: "button", class: "btn small", text: "Open in Articles", onclick: () => FW.openArticleInReader(v.id) }))));
       card._play = open;  // the player's ⏮ / ⏭ step through the cards on the page
+      card._progress = (pos, dur, finished) => {  // the player reports where you stopped
+        v.progress_s = pos;
+        if (dur) v.duration_s = dur;
+        if (finished && !v.is_read) {
+          v.is_read = true; card.classList.add("watched");
+          watched.textContent = "↩"; watched.classList.add("on");
+          this.refreshStarCount();
+        }
+        drawProgress();
+      };
       card._video = v;
       if (this.videoSelecting && !opts.inGroup && !opts.inPlaylist) {
         const picked = this.videoSel.has(v.id);
@@ -2357,6 +2382,92 @@
     return out;
   }
 
+  // ======================================================================= ⤓ export / ⤒ import
+  /** Download the whole video library as OPML (channels and playlists, groups, ★ / ✓ marks, channel groups, topics). */
+  async function exportVideos() {
+    const blob = await guarded(() => api("GET", "/library/export", undefined, { blob: true }));
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const d = new Date();
+    const a = h("a", { href: url, download: `eye-of-sauron-videos-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}.opml` });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast("Exported your videos");
+  }
+
+  /** Import an exported library: pick the file, see what would change, then merge it. */
+  function openImportVideos(refresh) {
+    const dlg = $("#sourceDialog");
+    let data = null;
+    const file = h("input", { type: "file", accept: ".opml,.xml,text/xml,application/xml,text/x-opml", "aria-label": "Videos file to import" });
+    const preview = h("div", { class: "vt-preview", "aria-live": "polite" });
+    const history = h("input", { type: "checkbox", "aria-label": "Also load older videos" });
+    const historyRow = h("label", { class: "vt-history", hidden: true }, history,
+      h("span", {}, "Also load each new channel's older videos ", h("span", { class: "muted small", text: "(needs a YouTube key; can take hours for many channels)" })));
+    const go = h("button", { type: "submit", class: "btn primary", text: "Import", disabled: true });
+    const n = (x) => Number(x || 0).toLocaleString();
+    const line = (count, many, one) => (count ? h("li", { text: `${n(count)} ${count === 1 && one ? one : many}` }) : null);
+    const names = (title, list) => (list && list.length ? h("details", {}, h("summary", { text: `${title} (${list.length})` }),
+      h("ul", { class: "vt-names" }, list.map((x) => h("li", { text: x })))) : null);
+    const show = (r, done) => {
+      const nothing = !(r.channels_new || r.playlists_new || r.videos_new || r.groups_new || r.group_videos || r.group_playlists
+        || r.starred || r.watched || r.topics_new || r.channel_groups_new || r.channel_group_members || r.favorites);
+      fill(preview,
+        h("p", { class: done ? "status-ok" : "", text: done ? "✓ Imported:" : nothing ? "Nothing new in this file - you already have all of it." : "This import would add:" }),
+        h("ul", {},
+          line(r.channels_new, "channels", "channel"), line(r.playlists_new, "playlists", "playlist"),
+          line(r.videos_new, "videos (grouped, starred, watched or saved ones)", "video (grouped, starred, watched or saved)"),
+          line(r.groups_new, "new groups", "new group"), line(r.groups_joined, "groups joined with yours of the same name", "group joined with yours of the same name"),
+          line(r.group_videos, "videos filed in groups", "video filed in a group"), line(r.group_playlists, "playlists filed in groups", "playlist filed in a group"),
+          line(r.starred, "★ stars", "★ star"), line(r.watched, "✓ watched marks", "✓ watched mark"), line(r.favorites, "★ favourite channels", "★ favourite channel"),
+          line(r.channel_groups_new, "channel groups", "channel group"), line(r.channel_group_members, "channels added to channel groups", "channel added to a channel group"),
+          line(r.topics_new, "topics", "topic")),
+        h("p", { class: "muted small", text: [r.feeds_existing ? `${n(r.feeds_existing)} channels / playlists you already follow are skipped.` : "",
+          r.videos_existing ? `${n(r.videos_existing)} videos are already here.` : "",
+          r.videos_removed ? `${n(r.videos_removed)} videos you removed here stay removed.` : "",
+          r.not_youtube ? `${n(r.not_youtube)} non-YouTube feeds are ignored (use Settings → OPML for those).` : "",
+          r.invalid ? `${n(r.invalid)} entries were unreadable and skipped.` : "",
+          r.truncated ? "The file is over this app's limits: the rest was skipped." : ""].filter(Boolean).join(" ") }),
+        names("New channels and playlists", r.new_feeds), names("New groups", r.new_groups), names("New topics", r.new_topics));
+      historyRow.hidden = done || !(r.channels_new || r.playlists_new);
+      history.disabled = !r.has_key;
+      if (!r.has_key) history.checked = false;
+      historyRow.title = r.has_key ? "" : "Add a YouTube API key in Settings → Integrations first";
+      go.disabled = done || nothing;
+    };
+    file.addEventListener("change", async () => {
+      fill(preview); go.disabled = true; data = null;
+      const f = file.files && file.files[0];
+      if (!f) return;
+      if (f.size > 50 * 1024 * 1024) { fill(preview, h("p", { class: "error", text: "That file is too large." })); return; }
+      data = await f.text();
+      fill(preview, h("p", { class: "muted", text: "Reading the file…" }));
+      try {
+        show(await api("POST", "/library/import?apply=false", data, { raw: true, contentType: "text/xml" }), false);
+      } catch (err) { data = null; fill(preview, h("p", { class: "error", text: err.message })); }
+    });
+    const submit = async (e) => {
+      e.preventDefault();
+      if (!data) return;
+      go.disabled = true; go.textContent = "Importing…";
+      try {
+        const r = await api("POST", `/library/import?apply=true&load_history=${history.checked && !history.disabled}`, data, { raw: true, contentType: "text/xml" });
+        show(r, true);
+        go.textContent = "Import";
+        toast(r.loading ? "Imported - older videos are loading in the background" : r.busy ? "Imported - another download is running, so older videos weren't started" : "Imported");
+        refresh();
+      } catch (err) { go.disabled = false; go.textContent = "Import"; toast(err.message, true); }
+    };
+    fill(dlg, h("form", { class: "form source-wizard", onsubmit: submit },
+      h("div", { class: "sd-head" }, h("h3", { text: "⤒ Import videos" }),
+        h("button", { type: "button", class: "icon-btn", "aria-label": "Close", text: "✕", onclick: () => dlg.close() })),
+      h("p", { class: "muted small", text: "Choose a file made with ⤓ Export in another Eye of Sauron app (any OPML with YouTube channels works too). You'll see what it adds before anything changes. Channels you already follow are skipped, groups with the same name are joined, and marks are only ever added." }),
+      file, preview, historyRow,
+      h("div", { class: "form-actions" },
+        h("button", { type: "button", class: "btn", text: "Close", onclick: () => dlg.close() }), go)));
+    if (!dlg.open) dlg.showModal();
+  }
+
   // ======================================================================= in-app video player
   const YT_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 
@@ -2379,7 +2490,10 @@
     };
     const prev = sibling(-1);
     const next = sibling(1);
-    const src = `https://www.youtube-nocookie.com/embed/${v.video_id}?autoplay=1&rel=0&playsinline=1`;
+    // resume where you stopped (not in the last 30 s); enablejsapi lets the frame report its position by postMessage
+    const resume = v.progress_s >= 10 && !(v.duration_s && v.progress_s >= v.duration_s - 30) ? Math.floor(v.progress_s) : 0;
+    const src = `https://www.youtube-nocookie.com/embed/${v.video_id}?autoplay=1&rel=0&playsinline=1&enablejsapi=1`
+      + `&origin=${encodeURIComponent(location.origin)}${resume ? `&start=${resume}` : ""}`;
     const watch = `https://www.youtube.com/watch?v=${v.video_id}`;
     fill(dlg,
       h("div", { class: "vp-head" },
@@ -2399,8 +2513,53 @@
         h("iframe", { sandbox: "allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox",
           allow: "autoplay; encrypted-media; picture-in-picture; fullscreen", allowfullscreen: true,
           referrerpolicy: "strict-origin", title: v.title || "YouTube video", src })));
+    trackProgress(dlg, dlg.querySelector(".vp-frame > :first-child"), v, card);
     if (!dlg.open) dlg.showModal();
     return true;
+  }
+
+  /** ⏸ Save where you are in the playing video: every ~15 s while it plays, on pause / end, and when the player
+   *  closes or switches video. Only messages from YouTube's player frame are read, and only two numbers are used. */
+  const YT_ORIGIN = "https://www.youtube-nocookie.com";
+  let stopTracking = null;
+  function trackProgress(dlg, frame, v, card) {
+    if (stopTracking) stopTracking();  // the previous video (⏮ / ⏭) saves its place first
+    let pos = Number(v.progress_s) || 0, dur = Number(v.duration_s) || 0, sent = -1, lastSend = 0, done = false;
+    const save = async () => {
+      if (done || pos < 10 || Math.floor(pos) === sent) return;
+      sent = Math.floor(pos); lastSend = Date.now();
+      const body = { position_s: sent };
+      if (dur >= 1) body.duration_s = Math.round(dur);
+      try {
+        const r = await api("PUT", `/library/videos/${v.id}/progress`, body);
+        if (r && card && card._progress) card._progress(r.position_s, r.duration_s, r.finished);
+        if (r && r.finished) done = true;
+      } catch { /* offline or signed out: the next save tries again */ }
+    };
+    const onMessage = (e) => {
+      if (e.origin !== YT_ORIGIN || e.source !== frame.contentWindow || typeof e.data !== "string" || e.data.length > 20000) return;
+      let msg;
+      try { msg = JSON.parse(e.data); } catch { return; }
+      const info = msg && msg.event === "infoDelivery" && msg.info && typeof msg.info === "object" ? msg.info : null;
+      if (!info) return;
+      if (Number.isFinite(info.duration) && info.duration > 0 && info.duration < 1e6) dur = info.duration;
+      if (Number.isFinite(info.currentTime) && info.currentTime >= 0 && info.currentTime < 1e6) pos = info.currentTime;
+      // playerState: 0 ended, 2 paused - save now; while playing, every 15 s
+      if (info.playerState === 0) { pos = dur || pos; save(); } else if (info.playerState === 2 || Date.now() - lastSend > 15000) save();
+    };
+    const hello = () => { try { frame.contentWindow.postMessage(JSON.stringify({ event: "listening", id: 1, channel: "widget" }), YT_ORIGIN); } catch { /* not loaded */ } };
+    frame.addEventListener("load", hello);
+    const ping = setInterval(hello, 5000);  // keeps the player reporting after a reload inside the frame
+    window.addEventListener("message", onMessage);
+    const stop = () => {
+      clearInterval(ping);
+      window.removeEventListener("message", onMessage);
+      dlg.removeEventListener("close", stop);
+      if (stopTracking === stop) stopTracking = null;
+      save().then(() => library.refreshStarCount());  // ⏸ In progress (n) in the Status menu
+    };
+    dlg.addEventListener("close", stop);
+    stopTracking = stop;
   }
 
   // ======================================================================= topics editor

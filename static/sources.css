@@ -56,6 +56,9 @@
   background: var(--panel-2); overflow: hidden;
 }
 .lib-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* ⏸ how far you got: a thin bar along the bottom of the picture */
+.lib-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255, 255, 255, .35); }
+.lib-progress > span { display: block; height: 100%; width: 0; background: #e11d48; }
 .lib-noimg { display: grid; place-items: center; height: 100%; font-size: 2rem; color: var(--muted); }
 .lib-dur {
   position: absolute; right: 6px; bottom: 6px; padding: 1px 6px; border-radius: 4px; font-size: .78em;
@@ -325,6 +328,17 @@ button.acc-post-title:hover, a.acc-post-title:hover { text-decoration: underline
 .pod-art { width: 84px; height: 84px; object-fit: cover; border-radius: 8px; background: var(--border); }
 .pod-noart { display: inline-flex; align-items: center; justify-content: center; font-size: 2rem; background: var(--border); border-radius: 8px; }
 .pod-ep .pod-noart { width: 84px; height: 84px; }
+/* ⏸ how far you got: a thin bar along the bottom of the episode picture */
+.pod-art-wrap { position: relative; align-self: start; display: block; line-height: 0; }
+.pod-prog { position: absolute; left: 5px; right: 5px; bottom: 5px; height: 4px; border-radius: 2px; overflow: hidden; background: rgb(0 0 0 / .5); }
+.pod-prog > span { display: block; height: 100%; background: var(--accent); }
+/* ＋ menu: add podcasts / ⇪ import a list / ⤓ export - never folds behind ☰ Filters */
+#podcastsView .lib-header > .pod-plus { display: inline-block; }
+#podcastsView .pod-plus > summary { box-sizing: border-box; width: 34px; height: 34px; padding: 0; justify-content: center; font-size: 1.2rem; }
+#podcastsView .pod-plus .repo-folder-menu-list { min-width: 240px; z-index: 30; }
+@media (pointer: coarse), (max-width: 860px) { #podcastsView .pod-plus > summary { width: 40px; height: 40px; } }
+.pod-import-list li label { display: flex; align-items: flex-start; gap: 6px; min-height: 32px; white-space: normal; overflow-wrap: anywhere; }
+.pod-import-list li.muted label { cursor: default; }
 .pod-body { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .pod-title { font-weight: 600; line-height: 1.3; }
 .pod-desc summary { cursor: pointer; font-size: .85rem; color: var(--muted); }
@@ -825,3 +839,15 @@ body.has-pod-dock .app { height: calc(100vh - var(--pod-dock-h, 62px)); height: 
   /* the filter rows fold behind ☰ Filters like every tab's (buttons such as ☑ Select stay) */
   #resourcesView .res-head:not(.filters-open) ~ .repo-filters > details { display: none; }
 }
+
+/* 🔗 Resources ⤓ Export dialog (2026-12-17): the two format buttons side by side, stacked on narrow screens */
+.res-export-choices { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.res-export-choices .btn { flex: 1 1 220px; }
+
+/* ⤒ Import videos: the preview */
+.vt-preview { margin: 10px 0; }
+.vt-preview ul { margin: 4px 0 6px; padding-left: 20px; }
+.vt-preview details { margin: 4px 0; }
+.vt-names { max-height: 30vh; overflow-y: auto; overflow-wrap: anywhere; }
+.vt-history { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; }
+.vt-history > input { margin-top: 3px; flex: none; }

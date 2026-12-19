@@ -5,6 +5,87 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.7.0] — 2026-12-19
+
+### Added
+- **📦 Advisories in 🔬 Research: a GitHub Advisory Database tracker.** Three tabs:
+  - **🛡 GitHub-reviewed** and **☣ Malware**, newest first. Filters: ecosystem (with counts), severity, CVSS ≥, EPSS ≥,
+    *Actively exploited (KEV)*, *With a CVE*, published in the last 7 / 30 / 90 / 365 days, *Show withdrawn* (hidden by
+    default), search (package, words, GHSA ID or CVE ID) and sort. **"New since your last visit"** marks and filters the
+    newer rows; it's remembered in the browser only.
+  - **📦 Packages**: advisories, CVEs, KEV, critical and still-unpatched counts per package.
+  - An **advisory page**: affected packages with vulnerable → first patched versions, GitHub's description (as text,
+    never HTML), severity, CVSS vectors, CWEs, references and credits. A **package page** lists every advisory with its
+    ranges and fixes.
+  - **Linked with CVEs both ways:** each advisory shows its CVE with KEV, EPSS and CVSS, and every CVE's details gain a
+    **GitHub advisories (N)** section.
+  - GitHub's own terms are kept, with plain-word hints. Credit: GitHub Advisory Database, CC-BY 4.0. Advisories never
+    become articles, feeds or alerts.
+- **🔎 CVEs: public exploits.**
+  - A **Public exploits** column (`MSF n · best rank`, `EDB n (n ✔ verified)`).
+  - A **Public exploit** filter: any, Metasploit, Exploit-DB or both.
+  - A **Public exploits (N)** section on each CVE's page, with a Metasploit modules table and an Exploit-DB table.
+  - The data comes from two new daily jobs (`msf`, `edb`) that read the **lists only**: names, dates and links. No
+    exploit code is downloaded or stored. Each list is capped at 50 MB, and a failed or suspiciously short read keeps
+    yesterday's rows.
+- **🔎 CVEs: type-ahead filters** for **Weakness (CWE)** (by number, name or MITRE's alternate terms such as `xss` or
+  `sqli`), **Vendor** and **Product** (any part of the name; products within the chosen vendor).
+- **Move your data between two Eye of Sauron apps** (for example from a PC to a home server):
+  - **🔗 Resources: ⚙ → ⤓ Export…** saves either an Eye of Sauron file (.json) or browser bookmarks (.html).
+    - The .json is complete: folders, links, notes, ★, categories, mind-map connections and, optionally, 📦 repos.
+    - **＋ → ⤒ Import a Resources file…** shows the file's folder tree first. Untick anything to leave it out, then it
+      merges: nothing is deleted or overwritten, and importing twice adds nothing.
+  - **📺 Videos: Channels ▾ → ⤓ Export / ⤒ Import…**: one OPML file with your channels and playlists, plus groups, ★ / ✓
+    marks, saved videos, favourite channels and your topics. The import shows a preview, then merges. It can also load
+    the new channels' older videos (needs a YouTube key).
+  - **🎙 Podcasts: ＋ → ⤓ Export my podcasts… / ⇪ Import a podcast list…**: a standard podcast OPML that any podcast app
+    reads.
+    - An optional tick box adds played and starred marks.
+    - The import accepts lists from other podcast apps too, and shows each show as new, already here or moving from
+      Articles before anything is added.
+- **⏸ In progress for Videos and Podcasts.** The app keeps where you stopped on the server, so you can resume on
+  another device.
+  - A thin bar on the picture shows how far you got.
+  - **Status → ⏸ In progress** lists what you started but haven't finished: at least 10 s in, and more than 30 s from
+    the end.
+  - Reaching the last 30 s marks it watched or played.
+- **📊 Dashboards: rename a widget by clicking its title.** **Enter** or clicking away saves; **Esc** cancels.
+
+### Changed
+- **Tabs are always on screen** as an icon bar down the left edge (56 px; 46 px on phones). **☰**, `t` or the open tab's
+  name widens the bar to show the names; picking a tab, `Esc` or a click outside narrows it again.
+- **CVE details:** each weakness → attack pattern → technique in a CVE's path is now one clear link to its page.
+- **🔗 Resources auto-filing** uses the generic starter folders (`Learn & Practice/…`, `Offensive Security`, …), so new
+  links land in the right topic in a fresh app.
+
+### Security
+- **New imports are untrusted input.**
+  - Parsed with defusedxml (DTDs and entities refused) or strict JSON.
+  - Capped at 5 MB, streamed, and refused with 413 before parsing.
+  - Addresses are http(s) only. YouTube feed addresses are rebuilt from the channel ID, so no internal URL survives.
+  - Nothing is fetched while a file is read.
+  - Imports need write access and the CSRF token, and are rate-limited and audit-logged. Exports need read access.
+- **Message listener (WSTG CLNT-11).** The video player listens for the YouTube player's progress messages. Exactly one
+  listener is allowed, and it checks the sender's origin and window, accepts JSON only and caps the size. A test fails
+  if a second listener appears or the checks change.
+- **New pentest-harness checks:** Videos import against XXE, entity bombs, external DTDs and oversized files; URL
+  rebuilding; sign-in on export, import and progress; and CSRF on import.
+
+### API and database
+- **Tables:** `cve_exploits` (public-exploit lists) and `media_progress` (where you stopped, shared by Videos and
+  Podcasts).
+- **🔬 Research:** read-only routes `GET /api/v1/research/ghsa`, `/ghsa/facets`, `/ghsa/packages`, `/ghsa/package` and
+  `/ghsa/{GHSA-ID}`. `/research/status` sends `ghsa`.
+- **CVE lookups:** `GET /api/v1/dash/cves/lookup/{cwes,vendors,products}`. `/dash/cves` gains `exploit=any|msf|edb|both`,
+  and the CVE details gain `exploits` and `ghsa`.
+- **Exports and imports:**
+  - Resources: `GET /api/v1/resources/export?format=json|html&repos=` and `POST /api/v1/resources/import-file`.
+  - Videos: `GET /api/v1/library/export` and `POST /api/v1/library/import`.
+  - Podcasts: `GET /api/v1/podcasts/export?history=` and `POST /api/v1/podcasts/import`.
+- **Watch and listen progress:** `PUT /api/v1/library/videos/{id}/progress` and `PUT /api/v1/podcasts/episodes/{id}/progress`
+  save where you stopped, and `POST /api/v1/podcasts/progress/import` takes in positions saved earlier. Both lists
+  gain an in-progress filter.
+
 ## [1.6.1] — 2026-12-10
 
 ### Added

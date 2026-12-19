@@ -20,7 +20,7 @@
 <body>
   <div id="app" class="app">
     <header class="topbar">
-      <button id="navBtn" class="icon-btn nav-toggle" type="button" aria-controls="appNav" aria-expanded="false" aria-label="Open the tab menu" title="Tabs ( t )">
+      <button id="navBtn" class="icon-btn nav-toggle" type="button" aria-controls="appNav" aria-expanded="false" aria-label="Show the tab names" title="Show or hide the tab names ( t )">
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M4 6.5h16M4 12h16M4 17.5h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
       </button>
       <button id="menuBtn" class="icon-btn sidebar-toggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Hide sidebar" title="Hide sidebar ( [ )">
@@ -38,7 +38,7 @@
       </div>
     </header>
 
-    <!-- Tab menu: the ☰ button at the left of the top bar opens it on every screen size (t on the keyboard). -->
+    <!-- Tab menu: always on screen as an icon rail; the ☰ button at the left of the top bar (t on the keyboard) shows the names. -->
     <div id="appNavScrim" class="app-nav-scrim" hidden></div>
     <nav id="appNav" class="app-nav" aria-label="Tabs">
       <div class="mode-switch" role="group" aria-label="Interface">
@@ -162,6 +162,8 @@
   <script src="/static/explorer.js" defer></script>
   <script src="/static/actors.js" defer></script>
   <script src="/static/d3fend.js" defer></script>
+  <script src="/static/ghsa.js" defer></script>
+  <script src="/static/exploits.js" defer></script>
   <script src="/static/research.js" defer></script>
   <script src="/static/dashboard.js" defer></script>
   <script src="/static/sources.js" defer></script>

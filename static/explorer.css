@@ -287,3 +287,32 @@
 @media (max-height: 500px) {
   .dash-header { position: static; }  /* short landscape phones: don't pin two rows of tabs over the content */
 }
+
+/* Public exploits (exploits.js): list column, CVE page section; type-ahead filters */
+.cvx-list.has-cvss.has-xp .cvx-head, .cvx-list.has-cvss.has-xp .cvx-row { grid-template-columns: minmax(150px, 170px) 104px 104px 132px 150px 64px 92px minmax(0, 1fr); }
+.xp-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.xp-badges .cvd-pill { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.xp-msf.crit { color: #ff5c5c; } .xp-msf.high { color: #ff9f43; } .xp-msf.med { color: #f5c542; } .xp-msf.low { color: var(--muted); }
+.xp-edb { color: #7fb4ff; }
+.xp-sec { border-color: color-mix(in srgb, #d03b3b 40%, var(--border)); }
+.xp-src + .xp-src { margin-top: 10px; }
+.xp-src h5 { margin: 6px 0 4px; font-size: .95em; }
+.xp-table td, .xp-table th { text-align: left; vertical-align: top; padding: 6px 8px; }
+.xp-ref { overflow-wrap: anywhere; }
+.xp-links { display: flex; flex-wrap: wrap; gap: 4px 10px; white-space: nowrap; }
+.xp-ok { color: #5fd38a; white-space: nowrap; }
+.cvx-ta-wrap { position: relative; }
+.cvx-ta input { width: 100%; min-width: 0; box-sizing: border-box; }
+.cvx-ta-list { min-width: min(440px, 92vw); right: auto; }
+.cvx-ta-main { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 860px) {
+  .cvx-list.has-cvss.has-xp .cvx-row { grid-template-areas: "id id id" "v3 v4 epss" "kev kev kev" "xp xp xp" "desc desc desc" "date date date"; }
+  .cvx-xp { grid-area: xp; }
+  .xp-table thead { display: none; }
+  .xp-table tr { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .xp-table td { padding: 1px 4px; }
+  .xp-table td:not(:first-child)::before { content: attr(data-l) ": "; color: var(--muted); font-size: .85em; }
+}
+/* CWE → CAPEC → ATT&CK path in a CVE's details: each entry is one clear link to its page */
+.cvd-chainlink { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent); text-underline-offset: 3px; overflow-wrap: anywhere; }
+.cvd-chainlink:hover, .cvd-chainlink:focus-visible { text-decoration-color: currentColor; }
