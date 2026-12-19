@@ -146,6 +146,7 @@ class CveQuery:
     date_from: int | None = None
     date_to: int | None = None
     rejected: bool = False
+    exploit: str = ""         # "" | any | msf | edb | both: public exploits (cve_exploits)
     sort: str = "newest"
     offset: int = 0
     limit: int = 50
@@ -231,6 +232,12 @@ def _where(q: CveQuery, sc: Schema) -> tuple[list[str], list, list[str]]:
         where.append("EXISTS (SELECT 1 FROM cve_category_map m JOIN cve_categories k ON k.id = m.category_id "
                      "WHERE m.cve_id = c.id AND k.slug = ?)")
         params.append(q.category)
+    if q.exploit:
+        from app import cve_exploits  # Metasploit / Exploit-DB; ignored until the table exists
+        if q.exploit in cve_exploits.FILTERS and cve_exploits.has_table_cached():
+            where.append(cve_exploits.FILTERS[q.exploit])
+        else:
+            ignored.append("exploits")
     if q.date_from is not None:
         where.append("c.published >= ?")
         params.append(q.date_from)
@@ -266,14 +273,19 @@ def search(db: sqlite3.Connection, q: CveQuery) -> dict:
             cwes.setdefault(r["cve_id"], []).append(r["cwe_id"])
         from app.research import cve_scores  # here, not at the top: research imports this module
         scores = cve_scores(db, ids)
+        from app import cve_exploits  # public exploits per CVE; absent until the table exists
+        xp = cve_exploits.counts(db, ids) if cve_exploits.has_table_cached() else None
         for i in items:
             i.update({"cvss3": None, "cvss3_sev": "", "cvss4": None, "cvss4_sev": ""}, **scores.get(i["id"], {}))
             i["products"] = vendors.get(i["id"], [])
             i["cwes"] = sorted(cwes.get(i["id"], []))
+            if xp is not None:
+                i["exploits"] = xp.get(i["id"], {"msf": 0, "msf_rank": "", "edb": 0, "edb_verified": 0})
             if sc.env:
                 i["env"] = {e: i.pop(f"env_{e}") for e in ENVS}
+    from app import cve_exploits
     return {"items": items, "total": total, "offset": q.offset, "limit": q.limit, "sort": sort,
-            "ignored": ignored, "data": sc.flags()}
+            "ignored": ignored, "data": {**sc.flags(), "exploits": cve_exploits.has_table_cached()}}
 
 
 def suggest(db: sqlite3.Connection, text: str) -> dict:
@@ -299,8 +311,10 @@ def facets(db: sqlite3.Connection) -> dict:
         "GROUP BY w.cwe_id ORDER BY n DESC LIMIT 60")]
     cats = [dict(r) for r in db.execute("SELECT slug, name FROM cve_categories WHERE enabled = 1 ORDER BY position, name")]
     capec = [dict(r) for r in db.execute("SELECT id, name FROM capec_patterns ORDER BY id LIMIT 1000")] if sc.data("capec") else []
+    from app import cve_exploits, cve_lookup  # exploit data flag; warm the vendor / product type-ahead
+    cve_lookup.warm()
     return {"cwes": cwes, "categories": cats, "capec": capec, "severities": list(SEVERITIES), "envs": list(ENVS),
-            "env_threshold": ENV_RELEVANT, "data": sc.flags()}
+            "env_threshold": ENV_RELEVANT, "data": {**sc.flags(), "exploits": cve_exploits.has_table_cached(), "lookup": True}}
 
 
 # ============================================================================ CVE explorer: detail
@@ -346,6 +360,11 @@ def detail(db: sqlite3.Connection, cve_id: str) -> dict | None:
     from app import cve_cpe  # the CVE's CPEs (None until the cve_cpes table exists)
 
     c["cpes"] = cve_cpe.for_cve(db, cve_id)
+    from app import research_ghsa  # the GitHub-reviewed advisories about this CVE (None until there is GHSA data)
+
+    c["ghsa"] = research_ghsa.for_cve(db, cve_id)
+    from app import cve_exploits  # its Metasploit modules and Exploit-DB entries (None until there is exploit data)
+    c["exploits"] = cve_exploits.for_cve(db, cve_id)
     c["cwes"] = [dict(r) for r in db.execute(
         "SELECT w.cwe_id AS id, COALESCE(e.name, '') AS name FROM cve_cwes w LEFT JOIN cwe_entries e ON e.id = w.cwe_id WHERE w.cve_id = ? ORDER BY w.cwe_id",
         (cve_id,))]

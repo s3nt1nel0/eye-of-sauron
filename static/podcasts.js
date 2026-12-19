@@ -10,6 +10,11 @@
   const KEEP = [["0", "Every episode (keep forever)"], ["365", "Last year"], ["180", "Last 6 months"], ["90", "Last 90 days"], ["30", "Last 30 days"]];
   const fmtDur = (s) => (!s ? "" : s >= 3600 ? `${Math.floor(s / 3600)} h ${String(Math.floor(s % 3600 / 60)).padStart(2, "0")} min` : `${Math.round(s / 60)} min`);
   const posKey = (id) => `fw-pod-pos-${id}`;
+  /** Where to resume: the server's spot (any device), else what this browser remembered. */
+  const resumeAt = (e) => {
+    if (Number.isFinite(e.position_s) && e.position_s > 0) return e.position_s;
+    try { return Number(localStorage.getItem(posKey(e.id)) || 0) || 0; } catch { return 0; }
+  };
 
   const view = {
     meta: null, topics: [], items: [], total: 0,
@@ -49,21 +54,32 @@
         const v = localStorage.getItem("fw-pod-volume");
         if (v !== null && Number(v) >= 0 && Number(v) <= 1) audio.volume = Number(v);
       } catch { /* storage off */ }
-      let saved = 0;
-      try { saved = Number(localStorage.getItem(posKey(e.id)) || 0); } catch { /* storage off */ }
+      // ⏸ where you stopped: kept on the server (any device, and the Status → In progress list); this browser's copy is a fallback
+      const saved = resumeAt(e);
       audio.addEventListener("loadedmetadata", () => { if (saved > 5 && saved < (audio.duration || 1e9) - 10) audio.currentTime = saved; });
-      let lastSaved = -1;
-      audio.addEventListener("timeupdate", () => {
-        const t = Math.floor(audio.currentTime);
-        if (t !== lastSaved && t % 10 === 0) { lastSaved = t; try { localStorage.setItem(posKey(e.id), String(t)); } catch { /* storage off */ } }
-      });
+      let finished = false;
+      const done = () => { if (!finished) { finished = true; if (onEnded) onEnded(); } };
+      let sentAt = 0, lastSent = -1;
+      const send = () => {   // to the server: while playing every 15 s, and on pause / seek / close
+        const t = Math.floor(audio.currentTime || 0);
+        if (t < 1 || t === lastSent) return;
+        lastSent = t; sentAt = Date.now(); e.position_s = t;
+        try { localStorage.setItem(posKey(e.id), String(t)); } catch { /* storage off */ }
+        const d = Number.isFinite(audio.duration) && audio.duration >= 1 ? Math.round(audio.duration) : undefined;
+        if (!this.serverProgress()) return;   // an older server without saved positions: this browser keeps it
+        api("PUT", `/podcasts/episodes/${e.id}/progress`, { position_s: t, ...(d ? { duration_s: d } : {}) })
+          .then((r) => { if (r && r.played) done(); }).catch(() => { /* offline: this browser still has it */ });
+      };
+      audio.addEventListener("timeupdate", () => { if (!audio.paused && Date.now() - sentAt >= 15000) send(); });
+      audio.addEventListener("pause", send);
+      audio.addEventListener("seeked", () => { if (audio.paused) send(); });
       audio.addEventListener("ended", () => {
         try { localStorage.removeItem(posKey(e.id)); } catch { /* storage off */ }
-        if (onEnded) onEnded();
+        send(); done();
       });
       const close = () => {
         if (this.podMenuClose) this.podMenuClose(false);
-        audio.pause(); if (this.dockSize) this.dockSize.disconnect(); dock.remove(); document.body.classList.remove("has-pod-dock");
+        audio.pause(); send(); if (this.dockSize) this.dockSize.disconnect(); dock.remove(); document.body.classList.remove("has-pod-dock");
       };
       // ⏪ / ⏩ 10 seconds: replay a part you missed, or skip ahead (also from headphones / the lock screen)
       const skip = (secs) => {
@@ -224,6 +240,25 @@
       this.topics = (lib && lib.topics) || [];
       const known = new Set(meta.shows.map((s) => String(s.feed_id)));
       this.filters.feed_ids = this.filters.feed_ids.filter((id) => known.has(String(id)));
+      if (this.filters.state === "in_progress" && !this.serverProgress()) this.filters.state = "all";
+      if (this.serverProgress()) await this.handOverPositions();
+    },
+    /** The server keeps play positions (it reports the ⏸ In progress count). */
+    serverProgress() { return Boolean(this.meta) && Number.isFinite(this.meta.in_progress); },
+    /** Once per browser: send the spots it remembered before the server kept them, so they show under In progress. */
+    async handOverPositions() {
+      try {
+        if (localStorage.getItem("fw-pod-pos-sent") === "1") return;
+        const items = [];
+        for (let i = 0; i < localStorage.length && items.length < 2000; i++) {
+          const m = /^fw-pod-pos-(\d{1,10})$/.exec(localStorage.key(i) || "");
+          const pos = m ? Math.floor(Number(localStorage.getItem(m[0]))) : 0;
+          if (m && pos >= 10 && pos <= 7 * 86400) items.push({ id: Number(m[1]), position_s: pos });
+        }
+        const r = items.length ? await api("POST", "/podcasts/progress/import", { items }) : { saved: 0 };
+        localStorage.setItem("fw-pod-pos-sent", "1");
+        if (r.saved) this.meta.in_progress = (await api("GET", "/podcasts/meta")).in_progress;
+      } catch { /* storage off or offline: try again next time */ }
     },
     async refreshAll() { await this.loadMeta(); this.renderShell(); await this.reload(); },
 
@@ -243,8 +278,7 @@
       fill(el,
         h("div", { class: "studio-header lib-header" },
           h("h2", { text: "🎙 Podcasts" }),
-          h("button", { type: "button", class: "btn small primary lib-add-plus", text: "＋", title: "Add podcasts (feed, Apple Podcasts or Spotify link, or search by name)",
-            "aria-label": "Add podcasts", onclick: () => this.openAdd() }),
+          this.plusMenu(),
           search,
           picker ? picker({
             items: m.shows.map((s) => ({ id: String(s.feed_id), name: s.title, count: s.episodes,
@@ -258,7 +292,10 @@
             onChange: (ids) => { f.feed_ids = ids; f.category = ""; this.save(); this.renderShell(); this.reload(); } }) : null,
           FW.sources && FW.sources.topicPicker ? FW.sources.topicPicker({ topics: this.topics.filter((t) => t.enabled), selected: f.topic_ids, buttonLabel: "Topics",
             onChange: (ids) => { f.topic_ids = ids; this.save(); this.reload(); } }) : null,
-          select("state", "Status", [["all", "Status"], ["unplayed", "Unplayed"], ["played", "Played"], ["starred", "★ Starred"]]),
+          select("state", "Status", [["all", "Status"], ["unplayed", "Unplayed"],
+            // ⏸ started but not finished (same rule as Videos); only when the server keeps positions
+            this.serverProgress() ? ["in_progress", `⏸ In progress (${m.in_progress.toLocaleString()})`] : null,
+            ["played", "Played"], ["starred", "★ Starred"]].filter(Boolean)),
           this.sortSelect(),
           (() => {  // how episodes are laid out (more on screen with Compact / Grid)
             const s = h("select", { "aria-label": "View", onchange: (e) => { f.layout = e.target.value; this.save(); this.reload(); } },
@@ -414,12 +451,16 @@
         onclick: () => this.play(e, () => {   // finished: mark it played
           if (!e.is_read) this.mark(e, { is_read: true }, () => { played.textContent = "↩"; played.classList.add("on"); row.classList.add("played"); });
         }) });
-      let resume = 0;
-      try { resume = Number(localStorage.getItem(posKey(e.id)) || 0); } catch { /* storage off */ }
+      const resume = resumeAt(e);
+      const length = e.progress_duration || e.duration_s;
+      const pct = !e.is_read && resume >= 10 && length ? Math.min(100, Math.max(2, Math.round((resume / length) * 100))) : 0;
       const topics = (e.topics || []).map((id) => topicsById[id]).filter(Boolean);
       const link = safeUrl(e.url);
       const row = h("article", { class: `pod-ep${e.is_read ? " played" : ""}`, "data-ep": String(e.id) },
-        art ? h("img", { class: "pod-art", src: art, alt: "", loading: "lazy", referrerpolicy: "no-referrer" }) : h("span", { class: "pod-art pod-noart", text: "🎙" }),
+        h("span", { class: "pod-art-wrap" },
+          art ? h("img", { class: "pod-art", src: art, alt: "", loading: "lazy", referrerpolicy: "no-referrer" }) : h("span", { class: "pod-art pod-noart", text: "🎙" }),
+          // ⏸ how far you got (a thin bar on the picture)
+          pct ? h("span", { class: "pod-prog", role: "img", "aria-label": `${pct}% listened` }, h("span", { style: { width: `${pct}%` } })) : null),
         h("div", { class: "pod-body" },
           h("div", { class: "muted small" }, h("strong", { text: e.show }), ` · ${relTime(e.published)}`, e.duration_s ? ` · ${fmtDur(e.duration_s)}` : "",
             resume > 5 ? ` · ⏸ ${fmtDur(resume) || `${resume} s`} in` : ""),
@@ -489,6 +530,138 @@
         this.filters.feed_ids = this.filters.feed_ids.filter((id) => String(id) !== String(s.feed_id));
         this.save(); FW.loadSidebar(); await this.refreshAll();
       }
+    },
+
+    /** ＋ is a small menu (like Resources): add shows, ⇪ import a podcast list, ⤓ export yours. On an older server
+     *  (no export / import routes yet) it stays the plain ＋ Add button. */
+    plusMenu() {
+      const addTitle = "Add podcasts (feed, Apple Podcasts or Spotify link, or search by name)";
+      if (!this.serverProgress()) {
+        return h("button", { type: "button", class: "btn small primary lib-add-plus", text: "＋", title: addTitle, "aria-label": "Add podcasts", onclick: () => this.openAdd() });
+      }
+      const items = [
+        ["🎙 Add podcasts…", addTitle, () => this.openAdd()],
+        ["⇪ Import a podcast list…", "An OPML file from another podcast app or another Eye of Sauron: preview, then pick the shows", () => this.openImport()],
+        ["⤓ Export my podcasts…", "Download your shows as OPML - any podcast app (or another Eye of Sauron) can import it", () => this.openExport()],
+      ];
+      return h("details", { class: "repo-folder-menu res-add-menu pod-plus" },
+        h("summary", { class: "btn small primary", text: "＋", title: "Add, import or export podcasts", "aria-label": "Add, import or export podcasts" }),
+        h("div", { class: "repo-folder-menu-list", role: "menu" }, items.map(([text, title, run]) =>
+          h("button", { type: "button", class: "btn small", role: "menuitem", text, title,
+            onclick: (ev) => { ev.currentTarget.closest("details").open = false; run(); } }))));
+    },
+
+    /** ⤓ Export: a podcast OPML file; played & starred episodes only when ticked (off by default). */
+    openExport() {
+      const dlg = $("#sourceDialog");
+      const history = h("input", { type: "checkbox" });
+      const err = h("p", { class: "error small" });
+      const n = this.meta.shows.length;
+      const go = async (ev) => {
+        ev.preventDefault();
+        err.textContent = "";
+        try {
+          const blob = await api("GET", `/podcasts/export?history=${history.checked}`, undefined, { blob: true });
+          const url = URL.createObjectURL(blob);
+          const a = h("a", { href: url, download: "podcasts.opml" });
+          document.body.append(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          dlg.close();
+          toast(`⤓ Saved podcasts.opml - ${n.toLocaleString()} show(s)`);
+        } catch (ex) { err.textContent = ex.message; }
+      };
+      fill(dlg, h("form", { class: "form source-wizard", onsubmit: go },
+        h("div", { class: "sd-head" }, h("h3", { text: "⤓ Export my podcasts" }),
+          h("button", { type: "button", class: "icon-btn", "aria-label": "Close", text: "✕", onclick: () => dlg.close() })),
+        h("p", { class: "small", text: `Saves your ${n.toLocaleString()} show(s) as podcasts.opml, the list format every podcast app imports. Another Eye of Sauron (for example the one on your server) also keeps each show's settings from it: keep time frame, refresh, on / off, its name and its ▶ YouTube channel.` }),
+        h("label", { class: "repo-tick" }, history, " Include played & starred episodes"),
+        h("p", { class: "muted small", text: "Only another Eye of Sauron reads these; other apps ignore them. Where you stopped in an episode stays here." }),
+        err,
+        h("div", { class: "form-actions" },
+          h("button", { type: "button", class: "btn", text: "Close", onclick: () => dlg.close() }),
+          h("button", { type: "submit", class: "btn primary", text: "⤓ Download" }))));
+      if (!dlg.open) dlg.showModal();
+    },
+
+    /** ⇪ Import: 1. pick an OPML file, 2. see what happens to each show and tick the ones you want, 3. import. */
+    openImport() {
+      const dlg = $("#sourceDialog");
+      const file = h("input", { type: "file", accept: ".opml,.xml,text/xml,text/x-opml,application/xml", "aria-label": "Podcast list (OPML file)" });
+      const step = h("div", { class: "small" });
+      const out = h("div", { class: "small", "aria-live": "polite" });
+      const err = h("p", { class: "error small" });
+      const go = h("button", { type: "submit", class: "btn primary", text: "Next: preview ›" });
+      const keep = FW.keepPicker({ choices: KEEP, selected: "0" });
+      const history = h("input", { type: "checkbox", checked: true });
+      const SAY = { new: "new", move: "moves here from Articles", followed: "already in Podcasts", elsewhere: "followed as another kind of feed",
+                    not_podcast: "not a podcast", invalid: "not a web address" };
+      let opml = null, boxes = [];
+      const showPreview = (pv) => {
+        const usable = (s) => s.status === "new" || s.status === "move";
+        boxes = pv.shows.map((s) => ({ s, box: h("input", { type: "checkbox", checked: usable(s), disabled: !usable(s), "aria-label": s.title }) }));
+        const total = h("strong");
+        const count = () => { total.textContent = `${boxes.filter((b) => b.box.checked).length.toLocaleString()} of ${pv.shows.length.toLocaleString()} show(s) ticked`; };
+        boxes.forEach((b) => b.box.addEventListener("change", count));
+        const c = pv.counts;
+        fill(step,
+          h("p", null, `Found ${pv.shows.length.toLocaleString()} show(s): ${[c.new ? `${c.new} new` : null, c.move ? `${c.move} to move from Articles` : null,
+            c.followed ? `${c.followed} already here` : null, (c.not_podcast || 0) + (c.elsewhere || 0) ? `${(c.not_podcast || 0) + (c.elsewhere || 0)} not podcasts` : null,
+            c.invalid ? `${c.invalid} without a web address` : null].filter(Boolean).join(" · ")}. Only ticked shows are added.`),
+          h("div", { class: "res-cat-row" },
+            h("button", { type: "button", class: "btn small", text: "Tick all", onclick: () => { boxes.forEach((b) => { if (!b.box.disabled) b.box.checked = true; }); count(); } }),
+            h("button", { type: "button", class: "btn small", text: "Untick all", onclick: () => { boxes.forEach((b) => { b.box.checked = false; }); count(); } }), total),
+          h("ul", { class: "res-cat-list pod-import-list" }, boxes.map(({ s, box }) => h("li", { class: usable(s) ? "" : "muted" },
+            h("label", null, box, " ", h("span", { class: "pod-import-name", text: s.title }), " ",
+              h("span", { class: "muted", text: `· ${SAY[s.status] || s.status}${s.episodes ? ` · ${s.episodes} played / starred` : ""}` }))))),
+          pv.shows.some((s) => usable(s) && !s.settings)
+            ? h("div", { class: "grid-form" }, h("label", { text: "Keep" }), keep.el,
+              h("span", { class: "muted small", text: "for shows the file has no setting for" })) : null,
+          pv.has_history ? h("label", { class: "repo-tick" }, history, " Also mark the played & starred episodes (new shows: after their first download)") : null);
+        count();
+        go.textContent = "⇪ Import ticked shows";
+      };
+      fill(dlg, h("form", { class: "form source-wizard", onsubmit: async (ev) => {
+        ev.preventDefault();
+        err.textContent = "";
+        try {
+          if (opml === null) {                                   // step 1 → 2: the preview (nothing saved yet)
+            const f = file.files && file.files[0];
+            if (!f) { err.textContent = "Choose the podcast list (OPML file) first."; return; }
+            if (f.size > 5 * 1024 * 1024) { err.textContent = "That file is too big (5 MB at most)."; return; }
+            const text = await f.text();
+            fill(out, h("p", { class: "muted", text: "Reading the list…" }));
+            const pv = await api("POST", "/podcasts/import", { opml: text, preview: true });
+            fill(out);
+            if (!pv.shows.length) { err.textContent = "No shows found in that file."; return; }
+            opml = text; file.disabled = true;
+            showPreview(pv);
+            return;
+          }
+          const urls = boxes.filter((b) => b.box.checked).map((b) => b.s.url);
+          if (!urls.length) { err.textContent = "Tick at least one show."; return; }
+          const days = keep.days();
+          if (Number.isNaN(days)) { err.textContent = "Custom keep time frame must be 1 day to 100 years."; return; }
+          go.disabled = true;
+          fill(out, h("p", { class: "muted", text: "Importing…" }));
+          const r = await api("POST", "/podcasts/import", { opml, urls, history: history.checked, ...(days === null ? {} : { retention_days: days }) });
+          fill(step);
+          fill(out, h("p", { class: "status-ok", text: `✓ ${r.added.toLocaleString()} show(s) added${r.moved ? `, ${r.moved.toLocaleString()} moved from Articles` : ""}${r.skipped ? `, ${r.skipped.toLocaleString()} skipped` : ""}.` }),
+            r.marked || r.waiting ? h("p", { class: "muted", text: `${r.marked ? `${r.marked.toLocaleString()} episode(s) marked played / starred. ` : ""}${r.waiting ? `${r.waiting.toLocaleString()} more will be marked after the new shows' first download.` : ""}` }) : null,
+            r.added ? h("p", { class: "muted", text: "New shows' episodes arrive over the next minute or two." }) : null);
+          go.hidden = true;
+          this.refreshAll();
+          setTimeout(() => { if (FW.currentMode() === "podcasts") this.refreshAll(); }, 8000);
+        } catch (ex) { fill(out); err.textContent = ex.message; go.disabled = false; }
+      } },
+        h("div", { class: "sd-head" }, h("h3", { text: "⇪ Import a podcast list" }),
+          h("button", { type: "button", class: "icon-btn", "aria-label": "Close", text: "✕", onclick: () => dlg.close() })),
+        h("ol", { class: "small src-notes" },
+          h("li", { text: "In your other podcast app, export your subscriptions as OPML (often under Settings → Import / Export). From another Eye of Sauron: ＋ → ⤓ Export my podcasts." }),
+          h("li", { text: "Choose that file. You'll see each show first and tick the ones you want; shows you already follow are skipped." })),
+        file, step, out, err,
+        h("div", { class: "form-actions" },
+          h("button", { type: "button", class: "btn", text: "Close", onclick: () => dlg.close() }), go)));
+      if (!dlg.open) dlg.showModal();
     },
 
     /** ＋ Add: paste feeds / Apple / Spotify links (one per line), or find a show by name and pick it. */

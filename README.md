@@ -50,7 +50,7 @@ you run yourself. It reads public sources only, keeps everything in a single SQL
   and tabs in the order you like.
 - Works with native RSS apps (Reeder, NetNewsWire, Read You, FocusReader, …) through a Google Reader-compatible API.
 - OPML import / export that keeps article feeds, podcasts, YouTube channels and accounts in their own tabs.
-- Works on phones, tablets and desktops, upright or sideways: every tab sits in a **☰ side menu** (key `t`), with
+- Works on phones, tablets and desktops, upright or sideways: the tabs sit in an **icon bar** down the left edge (☰ or `t` shows their names), with
   ☰ Filters and finger-sized controls.
 - **CVE chips on every article:** the CVEs it names, coloured by severity, 🔥 when actively exploited (CISA KEV).
 - **One-command updates** for Docker installs: `./deploy/update.sh` backs up, updates and rolls back if anything fails.

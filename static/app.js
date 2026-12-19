@@ -2352,17 +2352,16 @@ curl -X POST -H "Authorization: Bearer $FW_TOKEN" -H "Content-Type: application/
   }
 
   // ----------------------------------------------------------------------- tab menu (☰ on every screen size)
-  /** The tabs live in a side menu. ☰ (or t, or the open tab's name next to the logo) opens it; picking a tab,
-   *  Esc or a click outside closes it. ↑ / ↓ move between tabs while it's open. */
+  /** The tabs are always on screen as an icon rail at the left (2026-12-16). ☰ (or t, or the open tab's name next to
+   *  the logo) widens it to show the names; picking a tab, Esc or a click outside narrows it again. ↑ / ↓ move between tabs. */
   const navIsOpen = () => $("#app").classList.contains("nav-open");
   function setNav(open, focusBack = false) {
     const nav = $("#appNav"), btn = $("#navBtn");
     if (!nav || !btn) return;
     $("#app").classList.toggle("nav-open", open);
     $("#appNavScrim").hidden = !open;
-    nav.inert = !open;   // closed: out of the Tab order and hidden from screen readers
     btn.setAttribute("aria-expanded", String(open));
-    btn.setAttribute("aria-label", open ? "Close the tab menu" : "Open the tab menu");
+    btn.setAttribute("aria-label", open ? "Hide the tab names" : "Show the tab names");
     $("#navCurrent").setAttribute("aria-expanded", String(open));
     if (open) {
       const cur = nav.querySelector('.mode-switch > button[aria-pressed="true"]:not([hidden])') || nav.querySelector(".mode-switch > button:not([hidden])");

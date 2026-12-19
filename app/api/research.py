@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
-from app import research, research_d3fend
+from app import research, research_d3fend, research_ghsa
 from app.api.common import not_found
 from app.db import get_db
 from app.security import Principal, rate_limit, require_read
@@ -161,11 +161,82 @@ def d3fend_cves(key: D3fendKey, f: Filters, sort: CveSort = "risk", offset: Offs
     return _cves("d3fend", tid, f, sort, offset, limit)
 
 
+# ============================================================================ 📦 GitHub Advisory Database (CC-BY 4.0)
+GhsaId = Annotated[str, Path(max_length=19, pattern=r"^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$")]
+Ecosystem = Literal["", "npm", "pip", "maven", "composer", "go", "rubygems", "rust", "nuget", "erlang", "actions", "pub", "swift", "other"]
+Severity = Literal["", "critical", "high", "medium", "low", "unknown"]
+# A package name as registries write it: npm @scope/name, Go module paths, Maven group:artifact. No control characters.
+PackageName = Annotated[str, Query(min_length=1, max_length=300, pattern=r"^[^\x00-\x1f\x7f]+$")]
+
+
+def _ghsa_ready(db) -> None:
+    if not research_ghsa.available(db):
+        raise not_found("GitHub Advisory Database data")
+
+
+@router.get("/ghsa", dependencies=[Depends(rate_limit("research", 240))])
+def ghsa_list(type: Literal["reviewed", "malware"] = "reviewed", q: Annotated[str, Query(max_length=120)] = "",  # noqa: A002 - query name
+              ecosystem: Ecosystem = "", severity: Severity = "", cvss_min: Annotated[float, Query(ge=0, le=10)] = 0,
+              epss_min: Literal["0", "0.01", "0.1", "0.5"] = "0", kev: bool = False, has_cve: bool = False, withdrawn: bool = False,
+              days: Literal[0, 7, 30, 90, 365] = 0, since: Annotated[int, Query(ge=0, le=4_102_444_800)] = 0, sort: Literal["newest", "updated", "severity", "epss", "cvss"] = "newest",
+              offset: Annotated[int, Query(ge=0, le=200_000)] = 0, limit: Annotated[int, Query(ge=1, le=100)] = 50,
+              _: Principal = Depends(require_read)) -> dict:
+    """GitHub-reviewed advisories or malware, newest first, each with its packages and the CVE it is about (KEV, EPSS)."""
+    with get_db() as db:
+        _ghsa_ready(db)
+        return research_ghsa.advisories(db, research_ghsa.Query(type=type, q=q, ecosystem=ecosystem, severity=severity, cvss_min=cvss_min,
+                                                                epss_min=float(epss_min), kev=kev, has_cve=has_cve, withdrawn=withdrawn,
+                                                                days=days, since=since, sort=sort), offset, limit)
+
+
+@router.get("/ghsa/facets", dependencies=[Depends(rate_limit("research", 240))])
+def ghsa_facets(_: Principal = Depends(require_read)) -> dict:
+    """Advisory counts per type, ecosystem and severity (withdrawn left out), how many have a CVE and how many are in KEV."""
+    with get_db() as db:
+        _ghsa_ready(db)
+        return research_ghsa.facets(db)
+
+
+@router.get("/ghsa/packages", dependencies=[Depends(rate_limit("research", 240))])
+def ghsa_packages(ecosystem: Ecosystem = "", q: Annotated[str, Query(max_length=120)] = "",
+                  sort: Literal["advisories", "kev", "unpatched", "newest", "name"] = "advisories",
+                  offset: Annotated[int, Query(ge=0, le=200_000)] = 0, limit: Annotated[int, Query(ge=1, le=100)] = 50,
+                  _: Principal = Depends(require_read)) -> dict:
+    """Packages with GitHub-reviewed advisories: advisories, CVEs, KEV, critical, still unpatched, newest."""
+    with get_db() as db:
+        _ghsa_ready(db)
+        return research_ghsa.packages(db, ecosystem, q, sort, offset, limit)
+
+
+@router.get("/ghsa/package", dependencies=[Depends(rate_limit("research", 240))])
+def ghsa_package(ecosystem: Literal["npm", "pip", "maven", "composer", "go", "rubygems", "rust", "nuget", "erlang", "actions", "pub", "swift", "other"],
+                 name: PackageName, _: Principal = Depends(require_read)) -> dict:
+    """One package: every advisory with its vulnerable version range and first patched version, its CVEs and weaknesses."""
+    with get_db() as db:
+        _ghsa_ready(db)
+        out = research_ghsa.package(db, ecosystem, name)
+    if out is None:
+        raise not_found("Package")
+    return out
+
+
+@router.get("/ghsa/{ghsa_id}", dependencies=[Depends(rate_limit("research", 240))])
+def ghsa_advisory(ghsa_id: GhsaId, _: Principal = Depends(require_read)) -> dict:
+    """One advisory in GitHub's terms, with the CVE it is about as we hold it (KEV, EPSS, scores, weaknesses)."""
+    with get_db() as db:
+        _ghsa_ready(db)
+        out = research_ghsa.advisory(db, ghsa_id)
+    if out is None:
+        raise not_found("Advisory")
+    return out
+
+
 @router.get("/status", dependencies=[Depends(rate_limit("research", 240))])
 def status(_: Principal = Depends(require_read)) -> dict:
     """Cheap check the 🔬 Research tab makes before it shows itself; says which optional data has rows."""
     with get_db() as db:
         flags = research.Schema.probe(db).flags()
         d3 = research_d3fend.available(db)
+        gh = research_ghsa.available(db)
     research.start_warm()  # build the index now, in the background, so the first pivot is quick
-    return {"ok": True, "data": flags, "d3fend": d3}
+    return {"ok": True, "data": flags, "d3fend": d3, "ghsa": gh}

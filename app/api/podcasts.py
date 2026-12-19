@@ -7,15 +7,18 @@ from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from pydantic import Field, StringConstraints
 
 import json
 import threading
 
-from app import app_settings, podcast_youtube, podcasts, related, sources
+from app import app_settings, podcast_opml, podcast_youtube, podcasts, related, sources
+from app.config import get_settings
+from app.scheduler import scheduler
 from app.api import content
 from app.api.common import date_clause, StrictModel, TopicIds, not_found, topic_clause
-from app.db import get_db, placeholders
+from app.db import get_db, now, placeholders
 from app.security import Principal, audit, rate_limit, require_read, require_write
 
 router = APIRouter(prefix="/podcasts", tags=["podcasts"])
@@ -23,10 +26,16 @@ router = APIRouter(prefix="/podcasts", tags=["podcasts"])
 PODCAST_FOLDER = "Podcasts"
 FeedIdList = Annotated[str, StringConstraints(pattern=r"^\d{1,9}(,\d{1,9}){0,199}$")]
 EPISODE_COLUMNS = ("a.id, a.title, a.url, a.sort_ts AS published, a.is_read, a.is_starred, a.feed_id, f.title AS show, f.site_url AS show_site, "
-                   "substr(a.text_content, 1, 600) AS summary, e.audio_url, e.audio_type, e.duration_s, e.image")
+                   "substr(a.text_content, 1, 600) AS summary, e.audio_url, e.audio_type, e.duration_s, e.image, "
+                   "p.position_s, p.duration_s AS progress_duration")
 SORTS = {"newest": "a.sort_ts DESC, a.id DESC", "oldest": "a.sort_ts ASC, a.id ASC",
          "longest": "e.duration_s DESC, a.sort_ts DESC", "shortest": "COALESCE(e.duration_s, 1e9) ASC, a.sort_ts DESC"}
-STATES = {"all": "", "unplayed": " AND a.is_read = 0", "played": " AND a.is_read = 1", "starred": " AND a.is_starred = 1"}
+# ⏸ started but not finished - the rule shared with 📺 Videos (app/db.py, media_progress)
+IN_PROGRESS = (" AND a.is_read = 0 AND p.position_s >= 10 AND (COALESCE(p.duration_s, e.duration_s) IS NULL "
+               "OR p.position_s < COALESCE(p.duration_s, e.duration_s) - 30)")
+STATES = {"all": "", "unplayed": " AND a.is_read = 0", "played": " AND a.is_read = 1", "starred": " AND a.is_starred = 1",
+          "in_progress": IN_PROGRESS}
+FINISHED_WITHIN = 30   # seconds from the end: counts as played (same as Videos)
 
 
 def _folder(db) -> int:
@@ -80,6 +89,47 @@ def add_podcast(body: PodcastIn, principal: Principal = Depends(require_write)) 
             "feed_url": show["feed_url"]}
 
 
+@router.get("/export", dependencies=[Depends(rate_limit("podcast_export", 30))])
+def export_podcasts(history: bool = False, principal: Principal = Depends(require_read)) -> Response:
+    """⤓ Your podcasts as OPML (any podcast app imports it); history=true adds played / starred episodes."""
+    with get_db() as db:
+        data, counts = podcast_opml.export(db, history)
+    audit("podcasts_exported", principal, shows=counts["shows"], episodes=counts["episodes"])
+    return Response(content=data, media_type="text/x-opml; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="podcasts.opml"', "Cache-Control": "no-store"})
+
+
+class PodcastImportIn(StrictModel):
+    opml: Annotated[str, StringConstraints(min_length=1, max_length=50 * 1024 * 1024)]
+    preview: bool = False
+    urls: list[Annotated[str, StringConstraints(min_length=1, max_length=2048)]] = Field(default_factory=list, max_length=podcast_opml.MAX_SHOWS)
+    retention_days: int | None = Field(default=None, ge=0, le=36500)   # for shows the file has no setting for
+    history: bool = False
+
+
+@router.post("/import", dependencies=[Depends(rate_limit("podcast_import", 6))])
+def import_podcasts(body: PodcastImportIn, principal: Principal = Depends(require_write)) -> dict:
+    """⇪ A podcast OPML list (from this app or any podcast app): preview=true says what would happen, without
+    changes; otherwise the ticked shows (urls) are added. Nothing is fetched while reading the file."""
+    data = body.opml.encode("utf-8")
+    if len(data) > get_settings().max_opml_bytes:
+        raise HTTPException(status_code=413, detail="That file is too large")
+    try:
+        with get_db() as db:
+            if body.preview:
+                return podcast_opml.preview(db, data)
+            result = podcast_opml.apply(db, data, body.urls, body.retention_days, body.history)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    pending = result.pop("pending")
+    podcast_opml.mark_after_download(pending)
+    audit("podcasts_imported", principal, added=result["added"], moved=result["moved"], skipped=result["skipped"],
+          marked=result["marked"], waiting=result["waiting"])
+    if result["added"] or result["moved"]:
+        scheduler.wake()
+    return result
+
+
 @router.get("/meta")
 def podcasts_meta(_: Principal = Depends(require_read)) -> dict:
     with get_db() as db:
@@ -93,19 +143,78 @@ def podcasts_meta(_: Principal = Depends(require_read)) -> dict:
             "FROM feeds f WHERE f.kind = 'podcast' ORDER BY f.title COLLATE NOCASE")]
         yt = {r["feed_id"]: dict(r) for r in db.execute("SELECT feed_id, sources, how FROM podcast_youtube")}
         linked = dict(db.execute("SELECT a.feed_id, COUNT(*) FROM episode_youtube y JOIN articles a ON a.id = y.article_id GROUP BY a.feed_id").fetchall())
+        in_progress = db.execute("SELECT COUNT(*) FROM media_progress p JOIN articles a ON a.id = p.article_id "  # nosec B608 - fixed fragment
+                                 "JOIN feeds f ON f.id = a.feed_id JOIN episodes e ON e.article_id = a.id "
+                                 f"WHERE f.kind = 'podcast'{IN_PROGRESS}").fetchone()[0]
     for s in shows:
         s["keeps"] = s["retention_days"] if s["retention_days"] is not None else g_days
         y = yt.get(s["feed_id"])
         srcs = json.loads(y["sources"]) if y else []
         s["youtube"] = {"how": y["how"] if y else None, "linked": linked.get(s["feed_id"], 0),
                         "sources": [{**x, "url": podcast_youtube.source_url(x)} for x in srcs]}
-    return {"shows": shows}
+    return {"shows": shows, "in_progress": in_progress}
+
+
+class ProgressIn(StrictModel):
+    position_s: int = Field(ge=0, le=7 * 86400)
+    duration_s: int | None = Field(default=None, ge=1, le=7 * 86400)
+
+
+SAVE_PROGRESS = ("INSERT INTO media_progress (article_id, position_s, duration_s, updated_at) VALUES (?, ?, ?, ?) "
+                 "ON CONFLICT(article_id) DO UPDATE SET position_s = excluded.position_s, "
+                 "duration_s = COALESCE(excluded.duration_s, media_progress.duration_s), updated_at = excluded.updated_at")
+ADD_PROGRESS = ("INSERT INTO media_progress (article_id, position_s, duration_s, updated_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(article_id) DO NOTHING")   # a browser's old spot never overwrites the server's
+
+
+def _save_progress(db, article_id: int, position: int, duration: int | None, ts: int) -> bool:
+    """Store where you are; at the last 30 s the episode counts as played. Returns True when it became played."""
+    db.execute(SAVE_PROGRESS, (article_id, position, duration, ts))
+    end = duration or db.execute("SELECT duration_s FROM episodes WHERE article_id = ?", (article_id,)).fetchone()[0]
+    if end and position >= end - FINISHED_WITHIN:
+        return db.execute("UPDATE articles SET is_read = 1 WHERE id = ? AND is_read = 0", (article_id,)).rowcount == 1
+    return False
+
+
+@router.put("/episodes/{article_id}/progress", dependencies=[Depends(rate_limit("podcast_progress", 240))])
+def save_progress(article_id: int, body: ProgressIn, _: Principal = Depends(require_write)) -> dict:
+    """⏸ Where you stopped in an episode (the player sends it while playing, on pause and on close)."""
+    with get_db() as db:
+        if db.execute("SELECT 1 FROM articles a JOIN feeds f ON f.id = a.feed_id JOIN episodes e ON e.article_id = a.id "
+                      "WHERE a.id = ? AND f.kind = 'podcast'", (article_id,)).fetchone() is None:
+            raise not_found("Episode")
+        played = _save_progress(db, article_id, body.position_s, body.duration_s, now())
+    return {"saved": True, "played": played}
+
+
+class ProgressItem(StrictModel):
+    id: int = Field(ge=1, le=2**31 - 1)
+    position_s: int = Field(ge=0, le=7 * 86400)
+
+
+class ProgressBulkIn(StrictModel):
+    items: list[ProgressItem] = Field(max_length=2000)
+
+
+@router.post("/progress/import", dependencies=[Depends(rate_limit("podcast_progress_import", 6))])
+def import_progress(body: ProgressBulkIn, _: Principal = Depends(require_write)) -> dict:
+    """Once per browser: the spots it remembered before positions were saved on the server (never overwrites)."""
+    ts, saved = now(), 0
+    with get_db() as db:
+        ids = [i.id for i in body.items]
+        ok = {r[0] for r in db.execute(f"SELECT a.id FROM articles a JOIN feeds f ON f.id = a.feed_id "  # nosec B608 - placeholders only
+                                       f"JOIN episodes e ON e.article_id = a.id WHERE f.kind = 'podcast' AND a.id IN ({placeholders(len(ids))})",
+                                       ids)} if ids else set()
+        for i in body.items:
+            if i.id in ok and i.position_s >= 10:
+                saved += db.execute(ADD_PROGRESS, (i.id, i.position_s, None, ts)).rowcount
+    return {"saved": saved}
 
 
 @router.get("/episodes", dependencies=[Depends(rate_limit("podcast_read", 240))])
 def episodes(feed_ids: FeedIdList | None = None, q: Annotated[str, StringConstraints(max_length=200)] = "",
              category: Annotated[str, StringConstraints(max_length=120)] | None = None,
-             state: Literal["all", "unplayed", "played", "starred"] = "all", topic_ids: TopicIds | None = None,
+             state: Literal["all", "unplayed", "played", "starred", "in_progress"] = "all", topic_ids: TopicIds | None = None,
              sort: Literal["newest", "oldest", "longest", "shortest"] = "newest",
              limit: int = Query(40, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000),
              entity_id: int | None = Query(None, ge=1, le=2**31 - 1), days: int = 0,  # episodes that mention a watchlist entity
@@ -127,7 +236,7 @@ def episodes(feed_ids: FeedIdList | None = None, q: Annotated[str, StringConstra
         where.append("EXISTS (SELECT 1 FROM episode_categories c WHERE c.article_id = a.id AND c.category = ?)")
         params.append(category)
     base = (f"FROM articles a JOIN feeds f ON f.id = a.feed_id JOIN episodes e ON e.article_id = a.id "  # nosec B608 - fixed fragments
-            f"WHERE {' AND '.join(where)}{STATES[state]}")
+            f"LEFT JOIN media_progress p ON p.article_id = a.id WHERE {' AND '.join(where)}{STATES[state]}")
     extra, extra_params = topic_clause(topic_ids, "any")
     dates, date_params = date_clause(since, until)
     base, params = base + extra + dates, params + extra_params + date_params

@@ -429,6 +429,27 @@ Every round of new code or improvement gets a pentest and a check for vulnerabil
 Tools: `pytest`, `tools/security_check.py` (bandit, pip-audit, tests) and `tools/pentest_harness.py` against a throwaway
 copy, never a live instance.
 
+## 1.7.0: advisories, public exploits, export / import, progress
+- **Imports are untrusted input** (Resources .json, Videos OPML, Podcasts OPML). They are parsed with defusedxml (DTDs and
+  entities forbidden) or strict JSON. The body is capped at 5 MB and streamed, with 413 before parsing. Counts are
+  limited (2,000 shows, 100,000 marks, and so on). Addresses are http(s) only. YouTube feed URLs are rebuilt from the
+  channel ID, so no internal or other URL from the file is kept. Nothing is fetched while a file is read. Imports
+  require `write` scope and CSRF, are rate-limited (6 imports a minute; previews 60) and audit-logged. An import only
+  adds: it never deletes or overwrites.
+- **Exports** need `read` scope. They are rate-limited, sent as attachments with `no-store`, and HTML-escaped in the
+  bookmarks file. They contain no secrets: no tokens, keys or credentials.
+- **Progress routes** (`PUT …/progress`) need `write` scope and CSRF, with bounded integers and a rate limit. Positions
+  are clamped to the item's length.
+- **Public exploits:** only the Metasploit and Exploit-DB lists are read (names, dates, links; 50 MB cap, ETag /
+  Last-Modified). No exploit code is fetched or stored, and nothing becomes an article or alert.
+- **GitHub advisories:** the routes are read-only and rate-limited. Markdown is shown as text (never HTML), references
+  are http(s) only, and the "new since last visit" marker is kept in the browser only.
+- **postMessage (WSTG CLNT-11):** exactly one listener, for the YouTube player's progress events. It checks
+  `e.origin` and `e.source`, accepts JSON only, caps the size and range-checks the numbers. A test fails on any other
+  listener.
+- **STRIDE:** no new identities (S); imports only add, and the audit log records them (T, R); exports contain only the
+  user's own non-secret data (I); size and count caps and rate limits (D); write scope and CSRF on every write (E).
+
 ## 1.6.1: CPEs per CVE, video descriptions
 - **No new outbound hosts.** CPE names come from the NVD and CVE List records the app already downloads.
 - **Untrusted input:** each CPE is accepted only as a well-formed `cpe:2.3` name (13 fields, part a / o / h, ≤ 300

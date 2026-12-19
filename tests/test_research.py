@@ -479,3 +479,91 @@ def test_attack_path_tactic_technique_subtechniques(rs):
     assert s["is_sub"] is True and s["current"] == "T1059.004" and s["technique"]["name"] == "Command and Scripting Interpreter"
     assert [x["id"] for x in s["subtechniques"]] == ["T1059.001", "T1059.004"]  # its siblings, itself highlighted in the page
     assert c.get("/api/v1/dash/techniques/T1059.001").json()["path"]["technique"]["id"] == "T1059"
+
+
+# ============================================================================ 📦 GitHub Advisory Database
+def _ghsa_seed():
+    from app import research_ghsa
+    from app.db import get_db
+
+    research_ghsa._facet_cache.clear()
+    research_ghsa._pkg_cache.clear()
+    research_ghsa._key_memo.update(at=0.0, key=None)
+    with get_db() as db:
+        rows = [  # id, cve, type, severity, summary, cvss3, published, withdrawn
+            ("GHSA-2222-3333-4444", "CVE-2026-0001", "reviewed", "critical", "Deserialization in log4z", 9.8, NOW - 2 * DAY, None),
+            ("GHSA-5555-6666-7777", "CVE-2026-0002", "reviewed", "medium", "Regex DoS in left-pad <script>", 5.3, NOW - 9 * DAY, None),
+            ("GHSA-8888-9999-cccc", None, "reviewed", "low", "Info leak in tinylib", None, NOW - 20 * DAY, None),
+            ("GHSA-ffff-gggg-hhhh", "CVE-2026-0003", "reviewed", "high", "Withdrawn duplicate", 7.0, NOW - 30 * DAY, NOW - DAY),
+            ("GHSA-jjjj-mmmm-pppp", None, "malware", "critical", "Malicious code in evil-pkg (npm)", None, NOW - DAY, None),
+        ]
+        for gid, cve, typ, sev, summ, c3, pub, wd in rows:
+            db.execute("INSERT INTO ghsa_advisories (id, cve_id, type, severity, summary, description, cvss3_score, published, updated, withdrawn, url, refs, credits, ecosystems) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')", (gid, cve, typ, sev, summ, "## Impact\nBad.\n```\ncode()\n```", c3, pub, pub, wd,
+                                                                            f"https://github.com/advisories/{gid}", json.dumps(["https://example.org/fix"]), json.dumps([{"login": "alice", "type": "finder"}])))
+        db.executemany("INSERT INTO ghsa_packages (ghsa_id, ecosystem, name, vulnerable_range, first_patched) VALUES (?, ?, ?, ?, ?)", [
+            ("GHSA-2222-3333-4444", "maven", "org.example:log4z", "< 2.17.0", "2.17.0"),
+            ("GHSA-2222-3333-4444", "maven", "org.example:log4z", ">= 3.0.0, < 3.0.2", ""),
+            ("GHSA-5555-6666-7777", "npm", "left-pad", "<= 1.3.0", "1.3.1"),
+            ("GHSA-8888-9999-cccc", "pip", "tinylib", "< 0.4", "0.4"),
+            ("GHSA-ffff-gggg-hhhh", "npm", "left-pad", "< 1.0", "1.0"),
+            ("GHSA-jjjj-mmmm-pppp", "npm", "evil-pkg", ">= 0", "")])
+        db.executemany("INSERT INTO ghsa_cwes (ghsa_id, cwe_id) VALUES (?, ?)", [("GHSA-2222-3333-4444", 502), ("GHSA-5555-6666-7777", 1333)])
+
+
+def test_ghsa_requires_login(client):
+    for path in ("/api/v1/research/ghsa", "/api/v1/research/ghsa/facets", "/api/v1/research/ghsa/packages",
+                 "/api/v1/research/ghsa/package?ecosystem=npm&name=x", "/api/v1/research/ghsa/GHSA-2222-3333-4444"):
+        assert client.get(path).status_code == 401, path
+
+
+def test_ghsa_tracker_correlates_cves(rs):
+    _ghsa_seed()
+    r = rs.get("/api/v1/research/ghsa").json()
+    assert [i["id"] for i in r["items"]] == ["GHSA-2222-3333-4444", "GHSA-5555-6666-7777", "GHSA-8888-9999-cccc"]  # newest first, withdrawn hidden
+    top = r["items"][0]
+    assert top["cve"]["kev"] is True and top["cve"]["epss"] == 0.97 and len(top["packages"]) == 2  # the CVE as we hold it
+    assert r["items"][2]["cve"] is None and r["items"][2]["cve_id"] is None
+    assert [i["id"] for i in rs.get("/api/v1/research/ghsa", params={"kev": "true"}).json()["items"]] == ["GHSA-2222-3333-4444"]
+    assert rs.get("/api/v1/research/ghsa", params={"withdrawn": "true"}).json()["total"] == 4
+    assert rs.get("/api/v1/research/ghsa", params={"ecosystem": "npm"}).json()["total"] == 1
+    assert rs.get("/api/v1/research/ghsa", params={"q": "CVE-2026-0002"}).json()["items"][0]["id"] == "GHSA-5555-6666-7777"
+    assert rs.get("/api/v1/research/ghsa", params={"q": "ghsa-2222-3333-4444"}).json()["total"] == 1  # an ID in any case
+    assert rs.get("/api/v1/research/ghsa", params={"q": "left-pad"}).json()["total"] == 1  # a package name
+    assert rs.get("/api/v1/research/ghsa", params={"q": "100%_"}).json()["total"] == 0  # LIKE wildcards are literal
+    assert rs.get("/api/v1/research/ghsa", params={"since": NOW - 5 * DAY}).json()["total"] == 1  # new since the last visit
+    assert rs.get("/api/v1/research/ghsa", params={"sort": "epss"}).json()["items"][0]["id"] == "GHSA-2222-3333-4444"
+    mal = rs.get("/api/v1/research/ghsa", params={"type": "malware"}).json()
+    assert [i["id"] for i in mal["items"]] == ["GHSA-jjjj-mmmm-pppp"] and mal["items"][0]["packages"][0]["name"] == "evil-pkg"
+    f = rs.get("/api/v1/research/ghsa/facets").json()
+    assert f["totals"] == {"reviewed": 3, "malware": 1} and f["with_cve"] == 2 and f["kev"] == 1
+    assert dict(f["ecosystems"]["reviewed"]) == {"maven": 1, "npm": 1, "pip": 1}
+
+
+def test_ghsa_packages_advisory_page_and_cve_details(rs):
+    _ghsa_seed()
+    pk = rs.get("/api/v1/research/ghsa/packages", params={"sort": "kev"}).json()
+    assert pk["items"][0] == {"ecosystem": "maven", "name": "org.example:log4z", "advisories": 1, "cves": 1, "kev": 1, "critical": 1, "unpatched": 1,
+                              "newest": NOW - 2 * DAY}
+    one = rs.get("/api/v1/research/ghsa/package", params={"ecosystem": "npm", "name": "left-pad"}).json()
+    assert one["stats"]["advisories"] == 1 and one["stats"]["withdrawn"] == 1 and one["advisories"][0]["ranges"][0]["first_patched"] == "1.3.1"
+    assert rs.get("/api/v1/research/ghsa/package", params={"ecosystem": "npm", "name": "nope"}).status_code == 404
+    a = rs.get("/api/v1/research/ghsa/GHSA-2222-3333-4444").json()
+    assert a["cve"]["id"] == "CVE-2026-0001" and a["cve"]["kev"] is True and a["cve"]["cwes"][0]["id"] == 502
+    assert [p["first_patched"] for p in a["packages"]] == ["2.17.0", ""] and a["cwes"][0]["id"] == 502
+    assert a["refs"] == ["https://example.org/fix"] and a["credits"] == [{"login": "alice", "type": "finder"}]
+    assert rs.get("/api/v1/research/ghsa/GHSA-5555-6666-7777").json()["summary"] == "Regex DoS in left-pad <script>"  # text, as stored
+    d = rs.get("/api/v1/dash/cves/CVE-2026-0001").json()["ghsa"]  # the CVE's details list its GitHub advisories
+    assert d[0]["id"] == "GHSA-2222-3333-4444" and d[0]["packages"][0]["name"] == "org.example:log4z"
+    assert rs.get("/api/v1/research/status").json()["ghsa"] is True
+
+
+def test_ghsa_input_is_validated(rs):
+    _ghsa_seed()
+    bad = [("/api/v1/research/ghsa/GHSA-0000-0000-0000", 422), ("/api/v1/research/ghsa/../../etc", 404), ("/api/v1/research/ghsa?type=unreviewed", 422),
+           ("/api/v1/research/ghsa?ecosystem=apt", 422), ("/api/v1/research/ghsa?cvss_min=11", 422), ("/api/v1/research/ghsa?limit=1000", 422),
+           ("/api/v1/research/ghsa?q=" + "x" * 121, 422), ("/api/v1/research/ghsa/package?ecosystem=npm&name=%0Aevil", 422),
+           ("/api/v1/research/ghsa/package?ecosystem=npm&name=" + "a" * 301, 422), ("/api/v1/research/ghsa?sort=id;drop", 422)]
+    for path, code in bad:
+        assert rs.get(path).status_code == code, path
+    assert rs.get("/api/v1/research/ghsa/GHSA-wwww-xxxx-vvvv").status_code == 404  # valid shape, not stored

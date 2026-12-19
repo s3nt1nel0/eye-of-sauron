@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
-from app import dash_actors, dash_views
+from app import cve_lookup, dash_actors, dash_views
 from app.api.common import not_found
 from app.db import get_db
 from app.security import Principal, rate_limit, require_read, require_write
@@ -57,6 +57,7 @@ def search_cves(
     date_from: Annotated[int | None, Query(ge=0, le=4_102_444_800)] = None,
     date_to: Annotated[int | None, Query(ge=0, le=4_102_444_800)] = None,
     rejected: bool = False,
+    exploit: Literal["", "any", "msf", "edb", "both"] = "",
     sort: Literal["newest", "oldest", "score", "kev_added", "modified", "epss"] = "newest",
     offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
@@ -64,7 +65,7 @@ def search_cves(
 ) -> dict:
     query = dash_views.CveQuery(q=q, vendor=vendor, product=product, severity=list(dict.fromkeys(severity)), kev=kev, ransomware=ransomware,
                                 exploited=exploited, epss_min=epss_min, env=env, cwe=cwe, capec=capec, technique=technique, category=category,
-                                date_from=date_from, date_to=date_to, rejected=rejected, sort=sort, offset=offset, limit=limit)
+                                date_from=date_from, date_to=date_to, rejected=rejected, exploit=exploit, sort=sort, offset=offset, limit=limit)
     with get_db() as db:
         return dash_views.search(db, query)
 
@@ -73,6 +74,28 @@ def search_cves(
 def suggest(q: Annotated[str, Query(max_length=80)] = "", _: Principal = Depends(require_read)) -> dict:
     with get_db() as db:
         return dash_views.suggest(db, q)
+
+
+LookupText = Annotated[str, Query(max_length=80, pattern=r"^[^\x00-\x1f\x7f]*$")]
+
+
+@router.get("/cves/lookup/cwes", dependencies=[Depends(rate_limit("dash_suggest", 600))])
+def lookup_cwes(q: LookupText = "", _: Principal = Depends(require_read)) -> dict:
+    """Every weakness (CWE) by number, name or MITRE's alternate terms, for the Weakness filter."""
+    with get_db() as db:
+        return {"items": cve_lookup.cwes(db, q)}
+
+
+@router.get("/cves/lookup/vendors", dependencies=[Depends(rate_limit("dash_suggest", 600))])
+def lookup_vendors(q: LookupText = "", _: Principal = Depends(require_read)) -> dict:
+    with get_db() as db:
+        return {"items": cve_lookup.vendors(db, q)}
+
+
+@router.get("/cves/lookup/products", dependencies=[Depends(rate_limit("dash_suggest", 600))])
+def lookup_products(q: LookupText = "", vendor: KeyStr = "", _: Principal = Depends(require_read)) -> dict:
+    with get_db() as db:
+        return {"items": cve_lookup.products(db, q, vendor)}
 
 
 @router.get("/cves/facets", dependencies=[Depends(rate_limit("dash_read", 240))])

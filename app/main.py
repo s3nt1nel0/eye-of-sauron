@@ -104,7 +104,7 @@ class BodySizeLimitMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        limit = self.opml_limit if scope.get("path") in ("/api/v1/opml/import", "/api/v1/resources/import") else self.default_limit
+        limit = self.opml_limit if scope.get("path") in ("/api/v1/opml/import", "/api/v1/resources/import", "/api/v1/resources/import-file", "/api/v1/podcasts/import", "/api/v1/library/import") else self.default_limit
 
         for name, value in scope.get("headers", []):
             if name == b"content-length":

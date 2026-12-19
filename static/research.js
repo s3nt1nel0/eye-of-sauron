@@ -28,7 +28,10 @@
     ["cves", "🔎 CVEs", "CVE explorer: search every stored CVE Record by ID, vendor or product, filter, and open its details"],
     ["actors", "🎭 Actors", "Threat actors: every tracked group with its activity, ATT&CK Techniques, malware, targets and CVEs"],
     ["matrix", "▦ ATT&CK", "MITRE ATT&CK Enterprise / ICS / Mobile and ATLAS matrices"],
-    ["d3fend", "🛡 D3FEND", "MITRE D3FEND: Defensive Tactics and Techniques, the ATT&CK (Enterprise, ICS), SPARTA… techniques each one counters, and what that reaches here (CVEs, actors)"]];
+    ["d3fend", "🛡 D3FEND", "MITRE D3FEND: Defensive Tactics and Techniques, the ATT&CK (Enterprise, ICS), SPARTA… techniques each one counters, and what that reaches here (CVEs, actors)"],
+    ["ghsa", "📦 Advisories", "GitHub Advisory Database: GitHub-reviewed advisories and malicious packages, newest first, with their packages, versions and CVEs (KEV, EPSS)"]];
+  const GH_F0 = { q: "", ecosystem: "", severity: "", cvss_min: "0", epss_min: "0", kev: false, has_cve: false, withdrawn: false, days: "0", sort: "newest" };
+  const GH_PAGE = /^(?:GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}|pkg:[a-z]{2,10}:[^\x00-\x1f]{1,300})$/;
   // Each source's own terms (CWE "Weaknesses", CAPEC "Attack Patterns", ATT&CK "Techniques"); plain words go in hints.
   const KINDS = [["cwe", "Weaknesses (CWE)"], ["capec", "Attack Patterns (CAPEC)"], ["technique", "ATT&CK"], ["vendor", "Vendors"]];
   const KIND_NOUN = { cwe: "weakness", capec: "attack pattern", technique: "technique", vendor: "vendor" };
@@ -64,13 +67,18 @@
     pageTab: saved.pageTab === "details" ? "details" : "links",  // a weakness / attack pattern page: CVEs and links | details
     d3: Object.assign({ framework: "enterprise", colour: "counters", subs: true }, saved.d3 || {}, { page: null, group: "", groupName: "" }),
     d3ok: false,  // the server has D3FEND data
+    gh: { tab: ["reviewed", "malware", "packages"].includes((saved.gh || {}).tab) ? saved.gh.tab : "reviewed", page: null, since: 0,
+      f: { reviewed: Object.assign({}, GH_F0, ((saved.gh || {}).f || {}).reviewed || {}, { q: "" }), malware: Object.assign({}, GH_F0, ((saved.gh || {}).f || {}).malware || {}, { q: "" }) },
+      pkg: Object.assign({ ecosystem: "", sort: "advisories" }, (saved.gh || {}).pkg || {}, { q: "" }) },
+    ghok: false,  // the server has GitHub Advisory Database data
     treeView: "",
   };
   rs.f.kev = false;  // the "In CISA KEV" button is gone: click a KEV count instead (a page then lists only its KEV CVEs)
   rs.pageKev = false;
   if (rs.cat.cwe.nvd && !rs.cat.cwe.view) { rs.cat.cwe.view = "1003"; rs.cat.cwe.nvd = false; }  // the old "In CWE-1003" toggle
   const save = () => store.set("fw-research", { view: rs.view, kind: rs.kind, f: rs.f, sort: rs.sort, mode: rs.mode, cat: rs.cat, treeSort: rs.treeSort,
-    pageTab: rs.pageTab, d3: { framework: rs.d3.framework, colour: rs.d3.colour === "group" ? "counters" : rs.d3.colour, subs: rs.d3.subs } });
+    pageTab: rs.pageTab, d3: { framework: rs.d3.framework, colour: rs.d3.colour === "group" ? "counters" : rs.d3.colour, subs: rs.d3.subs },
+    gh: { tab: rs.gh.tab, f: rs.gh.f, pkg: { ecosystem: rs.gh.pkg.ecosystem, sort: rs.gh.pkg.sort } } });
   const isCat = (k) => k === "cwe" || k === "capec";
   const treeOn = () => isCat(rs.kind) && rs.mode[rs.kind] === "tree" && rs.catalog !== false;
   const root = () => document.querySelector("#researchView");
@@ -130,6 +138,10 @@
     if (a === "cves") return { view: "cves", cve: /^CVE-\d{4}-\d{4,7}$/i.test(b) ? b.toUpperCase() : null };
     if (a === "matrix" || a === "pivot") return { view: a };
     if (a === "d3fend") return { view: "d3fend", d3: D3KEY.test(b) ? b : null };
+    if (a === "advisories") {
+      if (/^ghsa-/i.test(b)) b = `GHSA${b.slice(4).toLowerCase()}`;
+      return { view: "ghsa", gh: ["reviewed", "malware", "packages"].includes(b) || GH_PAGE.test(b) ? b : "" };
+    }
     return { view: "pivot" };
   }
 
@@ -138,6 +150,7 @@
     if (rs.view === "actors") { const id = FW.actors && FW.actors.current ? FW.actors.current() : sub.actor; return id ? `#research/actors/${id}` : "#research/actors"; }
     if (rs.view === "cves") return sub.cve ? `#research/cves/${sub.cve}` : "#research/cves";
     if (rs.view === "d3fend") return rs.d3.page ? `#research/d3fend/${encodeURIComponent(rs.d3.page)}` : "#research/d3fend";
+    if (rs.view === "ghsa") return rs.gh.page ? `#research/advisories/${encodeURIComponent(rs.gh.page)}` : `#research/advisories${rs.gh.tab !== "reviewed" ? `/${rs.gh.tab}` : ""}`;
     return `#research/${rs.view}`;
   }
   let lastDepth = -1;  // depth of the last Research entry seen (for entries made outside sync(), e.g. a typed hash)
@@ -186,6 +199,10 @@
         rs.d3.page = route.d3 || null;
         save();
         render();
+      } else if (route.view === "ghsa") {
+        if (["reviewed", "malware", "packages"].includes(route.gh)) { rs.gh.tab = route.gh; rs.gh.page = null; } else rs.gh.page = route.gh || null;
+        save();
+        render();
       } else { save(); render(); }
     } finally { applying = false; }
     drawBack();
@@ -217,10 +234,11 @@
     if (rs.view === "actors" && FW.actors && FW.actors.current && FW.actors.current()) { FW.actors.setDetail(null); sub.actor = null; render(); sync("replace"); return; }
     if (rs.view === "cves" && sub.cve && FW.explorer) { sub.cve = null; FW.explorer.goCves({}); sync("replace"); return; }
     if (rs.view === "d3fend" && rs.d3.page) { rs.d3.page = null; render(); sync("replace"); }
+    if (rs.view === "ghsa" && rs.gh.page) { rs.gh.page = null; render(); sync("replace"); }
   }
   function canGoBack() {
     return depth() > 0 || (rs.view === "pivot" && Boolean(rs.page)) || (rs.view === "actors" && Boolean(FW.actors && FW.actors.current && FW.actors.current()))
-      || (rs.view === "cves" && Boolean(sub.cve)) || (rs.view === "d3fend" && Boolean(rs.d3.page));
+      || (rs.view === "cves" && Boolean(sub.cve)) || (rs.view === "d3fend" && Boolean(rs.d3.page)) || (rs.view === "ghsa" && Boolean(rs.gh.page));
   }
   function drawBack() {
     const b = root() && root().querySelector(".rs-back");
@@ -247,8 +265,8 @@
     const view = root();
     if (!view) return;
     const tabs = h("div", { class: "dash-views rs-views", role: "tablist", "aria-label": "Research views" },
-      VIEWS.filter(([k]) => k !== "d3fend" || rs.d3ok).map(([k, label, title]) => h("button", { type: "button", role: "tab", class: rs.view === k ? "active" : "", "aria-selected": String(rs.view === k), title, text: label,
-        onclick: () => { if (k === "pivot" && rs.view === "pivot") { rs.page = null; rs.trail = []; } if (k === "d3fend" && rs.view === "d3fend") rs.d3.page = null; rs.view = k; save(); render(); sync(); } })));
+      VIEWS.filter(([k]) => (k !== "d3fend" || rs.d3ok) && (k !== "ghsa" || rs.ghok)).map(([k, label, title]) => h("button", { type: "button", role: "tab", class: rs.view === k ? "active" : "", "aria-selected": String(rs.view === k), title, text: label,
+        onclick: () => { if (k === "pivot" && rs.view === "pivot") { rs.page = null; rs.trail = []; } if (k === "d3fend" && rs.view === "d3fend") rs.d3.page = null; if (k === "ghsa") rs.gh.page = null; rs.view = k; save(); render(); sync(); } })));
     const backBtn = h("button", { type: "button", class: "btn small rs-back", hidden: true, title: "Back to the previous page (the browser's Back button works too)",
       "aria-label": "Back", text: "← Back", onclick: goUp });
     const host = h("div", { class: "dash-viewhost rs-host" });
@@ -263,6 +281,11 @@
     if (rs.view === "pivot") { if (rs.page) renderPage(host); else renderPivot(host); drawBack(); return; }
     if (rs.view === "d3fend") {
       if (FW.d3fend && rs.d3ok) FW.d3fend.render(host, rs.d3, kit()); else fill(host, pending("MITRE D3FEND comes with the next update."));
+      drawBack();
+      return;
+    }
+    if (rs.view === "ghsa") {
+      if (FW.ghsa && rs.ghok) FW.ghsa.render(host, rs.gh, kit()); else fill(host, pending("the GitHub Advisory Database comes with the next update."));
       drawBack();
       return;
     }
@@ -962,6 +985,7 @@
       openPage,
       openD3: (key) => { rs.view = "d3fend"; rs.d3.page = key; save(); render(); sync(); },
       toMatrix: (opts) => { rs.view = "d3fend"; Object.assign(rs.d3, opts || {}, { page: null }); save(); render(); sync(); },
+      openGhsa: (page) => { rs.view = "ghsa"; rs.gh.page = page || null; save(); render(); sync(); },
     };
   }
 
@@ -1064,7 +1088,7 @@
 
   // Show the tab only on a server that has the /research API.
   let ok = null;
-  const ready = api("GET", "/research/status").then((s) => { ok = true; rs.data = s.data || {}; rs.d3ok = s.d3fend === true; const b = document.querySelector("#modeResearch"); if (b) b.hidden = false; })
+  const ready = api("GET", "/research/status").then((s) => { ok = true; rs.data = s.data || {}; rs.d3ok = s.d3fend === true; rs.ghok = s.ghsa === true; const b = document.querySelector("#modeResearch"); if (b) b.hidden = false; })
     .catch(() => { ok = false; linkTo = null; });
   /** Open the D3FEND matrix coloured by an ATT&CK Group's techniques (from an actor page). */
   function d3fendFor(group, name) {
@@ -1072,7 +1096,15 @@
     Object.assign(rs.d3, { page: null, group: group || "", groupName: name || "", colour: group ? "group" : "counters" });
     if (FW.currentMode() !== "research") FW.setMode("research"); else { render(); sync(); }
   }
-  FW.research = { show, hide, view, open, ready, track, back, d3fendFor, available: () => ok === true, d3fend: () => rs.d3ok };
+  /** Open a GitHub advisory (GHSA ID) or a package page ("pkg:npm:lodash") from anywhere, e.g. a CVE's details. */
+  function openGhsa(page) {
+    const dr = document.querySelector("#drawer");
+    if (dr) dr.hidden = true;
+    rs.view = "ghsa";
+    rs.gh.page = page && GH_PAGE.test(page) ? page : null;
+    if (FW.currentMode() !== "research") FW.setMode("research"); else { render(); sync(); }
+  }
+  FW.research = { show, hide, view, open, ready, track, back, d3fendFor, openGhsa, available: () => ok === true, d3fend: () => rs.d3ok, ghsa: () => rs.ghok };
   ready.then(() => {
     if (!ok) return;
     if (linkTo && booted) { if (FW.currentMode() === "research") show(); else FW.setMode("research"); return; }

@@ -57,9 +57,9 @@
     if (FW.dashboard) FW.dashboard.view(view);
   }
   /** A CWE / CAPEC / technique link: its 🔬 Research page when there is one, else MITRE's page. */
-  const rsLink = (kind, id, text, url) => (FW.research && FW.research.available()
-    ? h("button", { type: "button", class: "link-btn", title: "Open its 🔬 Research page: its CVEs by KEV and EPSS, and where it leads", text, onclick: () => { const dr = document.querySelector("#drawer"); if (dr) dr.hidden = true; FW.research.open(kind, id); } })
-    : link(url, text));
+  const rsLink = (kind, id, text, url, cls) => (FW.research && FW.research.available()
+    ? h("button", { type: "button", class: `link-btn${cls ? ` ${cls}` : ""}`, title: "Open its 🔬 Research page: its CVEs by KEV and EPSS, and where it leads", text, onclick: () => { const dr = document.querySelector("#drawer"); if (dr) dr.hidden = true; FW.research.open(kind, id); } })
+    : link(url, text, cls));
   const sevBadge = (sev, score) => (FW.cve ? FW.cve.sevBadge(sev, score) : h("span", { text: `${sev} ${score ?? ""}` }));
   const ENV_LABEL = { it: "IT", ot: "OT / ICS", iot: "IoT", cloud: "Cloud" };
   const SEVS = [["CRITICAL", "Critical"], ["HIGH", "High"], ["MEDIUM", "Medium"], ["LOW", "Low"], ["UNSCORED", "Unscored"]];
@@ -69,7 +69,8 @@
 
   // ===================================================================== CVE explorer state
   const DEFAULT_Q = { q: "", vendor: "", vendorLabel: "", product: "", productLabel: "", severity: [], kev: false, ransomware: false,
-    exploited: false, epss_min: "", env: "", cwe: "", capec: "", technique: "", category: "", days: 0, range: null, rejected: false, sort: "newest" };
+    exploited: false, epss_min: "", env: "", cwe: "", cweLabel: "", capec: "", technique: "", category: "", days: 0, range: null, rejected: false,
+    exploit: "", sort: "newest" };
   const ex = {
     q: Object.assign({}, DEFAULT_Q, store.get("fw-cvx-q", {})),
     items: [], total: 0, data: null, ignored: [], facets: null, detail: null, host: null, loading: 0, scrollTop: 0,
@@ -87,7 +88,7 @@
     q.severity.forEach((s) => p.append("severity", s));
     ["kev", "ransomware", "rejected"].forEach((k) => { if (q[k]) p.set(k, "true"); });  // the old "Exploited" filter is gone: actively exploited = in KEV
     if (q.epss_min !== "") p.set("epss_min", String(q.epss_min));
-    ["env", "cwe", "capec", "technique", "category"].forEach((k) => { if (q[k] !== "" && q[k] !== null) p.set(k, String(q[k])); });
+    ["env", "cwe", "capec", "technique", "category", "exploit"].forEach((k) => { if (q[k] !== "" && q[k] !== null) p.set(k, String(q[k])); });
     if (q.range) {
       const t = FW.dateRange.times(q.range);
       if (t.since) p.set("date_from", String(t.since));
@@ -203,6 +204,42 @@
       onclick: () => setQ({ [key]: !ex.q[key] }) });
   }
 
+  /** A filter field you type into: suggestions from the server (every CWE, vendor or product, not a short list),
+   * arrow keys to move, Enter or a click to pick. The chosen value shows in the box; ✕ or the chip clears it. */
+  function typeahead(label, opts) {
+    const input = h("input", { type: "search", value: opts.value || "", placeholder: opts.placeholder, maxlength: 80, autocomplete: "off", spellcheck: "false",
+      "aria-label": label, "aria-autocomplete": "list", title: opts.title || "" });
+    const box = h("div", { class: "cvx-suggest cvx-ta-list", role: "listbox", hidden: true });
+    let t = null, seq = 0;
+    const load = async () => {
+      const my = ++seq;
+      const items = await opts.fetch(input.value.trim()).catch(() => []);
+      if (my !== seq || !input.isConnected) return;
+      if (!items.length) { fill(box, h("div", { class: "cvx-sg-head", text: input.value.trim() ? "No match" : "Type to search" })); box.hidden = false; return; }
+      fill(box, items.map((it) => {
+        const [main, sub, n] = opts.show(it);
+        return h("button", { type: "button", role: "option", onclick: () => { box.hidden = true; opts.pick(it); } },
+          h("span", { class: "cvx-ta-main" }, h("span", { text: main }), sub ? h("span", { class: "muted small", text: ` ${sub}` }) : null),
+          h("span", { class: "muted", text: n }));
+      }));
+      box.hidden = false;
+      box.querySelectorAll("button").forEach((b, i, all) => b.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown" && all[i + 1]) { e.preventDefault(); all[i + 1].focus(); }
+        if (e.key === "ArrowUp") { e.preventDefault(); (all[i - 1] || input).focus(); }
+        if (e.key === "Escape") { box.hidden = true; input.focus(); }
+      }));
+    };
+    input.addEventListener("input", () => { clearTimeout(t); t = setTimeout(load, 180); if (!input.value && opts.value) opts.clear(); });
+    input.addEventListener("focus", () => { if (!opts.value) load(); });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown") { const b = box.querySelector("button"); if (b && !box.hidden) { e.preventDefault(); b.focus(); } }
+      else if (e.key === "Enter") { e.preventDefault(); const b = box.querySelector("button"); if (b && !box.hidden) b.click(); }
+      else if (e.key === "Escape") box.hidden = true;
+    });
+    input.addEventListener("blur", () => setTimeout(() => { if (!box.contains(document.activeElement)) box.hidden = true; }, 150));
+    return h("label", { class: "cvx-field cvx-ta" }, h("span", { class: "muted small", text: label }), h("div", { class: "cvx-ta-wrap" }, input, box));
+  }
+
   function filterControls() {
     const q = ex.q, f = ex.facets, data = f.data || {};
     const sel = (label, key, options, opts = {}) => {
@@ -245,7 +282,24 @@
           { number: true, disabled: !data.epss, title: data.epss ? "" : `${NO_DATA}: EPSS scores come with the new CVE data` }),
         sel("Environment", "env", [["", "Any"], ...Object.entries(ENV_LABEL)],
           { disabled: !data.env, title: data.env ? `Relevance score ≥ ${f.env_threshold}` : `${NO_DATA}: environment scores come with the new CVE data` }),
-        sel("Weakness (CWE)", "cwe", [["", "Any"], ...f.cwes.map((c) => [c.id, `CWE-${c.id}${c.name ? ` ${c.name}` : ""}`])], { number: true }),
+        !data.lookup ? sel("Weakness (CWE)", "cwe", [["", "Any"], ...f.cwes.map((c) => [c.id, `CWE-${c.id}${c.name ? ` ${c.name}` : ""}`])], { number: true }) : null,  // an older server
+        !data.lookup ? null : typeahead("Weakness (CWE)", { value: q.cwe !== "" ? `CWE-${q.cwe}${q.cweLabel ? ` ${q.cweLabel}` : ""}` : "", placeholder: "Number or name: 79, xss, sqli…",
+          title: "Any weakness: type its number (79, CWE-79), part of its name or a common term (XSS, SQLi, path traversal)",
+          fetch: async (t) => (await api("GET", `/dash/cves/lookup/cwes?q=${encodeURIComponent(t.slice(0, 80))}`)).items,
+          show: (c) => [`CWE-${c.id} ${c.name || ""}`.trim(), c.aka && !(c.name || "").toLowerCase().includes(c.aka.toLowerCase()) ? `(${c.aka})` : "", plural(c.n, "CVE")],
+          pick: (c) => setQ({ cwe: c.id, cweLabel: c.aka || c.name || "" }), clear: () => setQ({ cwe: "", cweLabel: "" }) }),
+        !data.lookup ? null : typeahead("Vendor", { value: q.vendorLabel || q.vendor, placeholder: "Any part of the name: Microsoft, Fortinet…",
+          title: "CVEs that affect this vendor's products",
+          fetch: async (t) => (await api("GET", `/dash/cves/lookup/vendors?q=${encodeURIComponent(t.slice(0, 80))}`)).items,
+          show: (v) => [v.label, "", plural(v.n, "CVE")],
+          pick: (v) => setQ({ vendor: v.key, vendorLabel: v.label, product: "", productLabel: "" }), clear: () => setQ({ vendor: "", vendorLabel: "", product: "", productLabel: "" }) }),
+        !data.lookup ? null : typeahead("Product", { value: q.productLabel || q.product, placeholder: q.vendor ? `A ${q.vendorLabel || q.vendor} product…` : "Any product: Exchange, FortiOS…",
+          title: q.vendor ? "Only this vendor's products are suggested" : "Pick a product; its vendor is set with it",
+          fetch: async (t) => (await api("GET", `/dash/cves/lookup/products?${new URLSearchParams({ q: t.slice(0, 80), vendor: q.vendor || "" })}`)).items,
+          show: (p) => [q.vendor ? p.label : `${p.vendor_label} ${p.label}`, "", plural(p.n, "CVE")],
+          pick: (p) => setQ({ vendor: p.vendor_key, vendorLabel: p.vendor_label, product: p.key, productLabel: p.label }), clear: () => setQ({ product: "", productLabel: "" }) }),
+        !data.lookup ? null : sel("Public exploit", "exploit", [["", "Any"], ["any", "Has a public exploit"], ["msf", "Has a Metasploit module"], ["edb", "Has an Exploit-DB entry"], ["both", "Has both"]],
+          { disabled: !data.exploits, title: data.exploits ? "Metasploit (Rapid7) modules and Exploit-DB (OffSec) entries" : `${NO_DATA}: Metasploit and Exploit-DB come with the next update` }),
         sel("Attack pattern (CAPEC)", "capec", [["", "Any"], ...f.capec.map((c) => [c.id, `CAPEC-${c.id} ${c.name}`])],
           { number: true, disabled: !data.capec, title: data.capec ? "" : `${NO_DATA}: CAPEC comes with the new CVE data` }),
         h("label", { class: "cvx-field" }, h("span", { class: "muted small", text: "ATT&CK technique" }), tech),
@@ -267,7 +321,8 @@
     if (q.ransomware) chip("Ransomware", { ransomware: false });
     if (q.epss_min !== "") chip(`EPSS ≥ ${pct(q.epss_min, 0)}`, { epss_min: "" });
     if (q.env) chip(`Environment: ${ENV_LABEL[q.env]}`, { env: "" });
-    if (q.cwe !== "") chip(`CWE-${q.cwe}`, { cwe: "" });
+    if (q.cwe !== "") chip(`CWE-${q.cwe}${q.cweLabel ? ` ${q.cweLabel}` : ""}`, { cwe: "", cweLabel: "" });
+    if (q.exploit) chip({ any: "Has a public exploit", msf: "Has a Metasploit module", edb: "Has an Exploit-DB entry", both: "Metasploit + Exploit-DB" }[q.exploit] || q.exploit, { exploit: "" });
     if (q.capec !== "") chip(`CAPEC-${q.capec}`, { capec: "" });
     if (q.technique) chip(`ATT&CK ${q.technique}`, { technique: "" });
     if (q.category) chip(`Category: ${((ex.facets && ex.facets.categories) || []).find((c) => c.slug === q.category)?.name || q.category}`, { category: "" });
@@ -305,11 +360,13 @@
       return;
     }
     const cvss = ex.items[0].cvss3 !== undefined;  // a server that sends CVSS v3 and v4 apart
+    const xp = cvss && ex.items[0].exploits !== undefined && Boolean(FW.exploits);  // a server with Metasploit / Exploit-DB data
     list.classList.toggle("has-cvss", cvss);
+    list.classList.toggle("has-xp", xp);
     fill(list,
-      h("div", { class: "cvx-head", "aria-hidden": "true" }, (cvss ? ["CVE", "CVSS v3", "CVSS v4", "Actively Exploited (KEV)", "EPSS", "Published", "Affected · summary"]
+      h("div", { class: "cvx-head", "aria-hidden": "true" }, (cvss ? ["CVE", "CVSS v3", "CVSS v4", "Actively Exploited (KEV)", ...(xp ? ["Public exploits"] : []), "EPSS", "Published", "Affected · summary"]
         : ["CVE", "Severity", "EPSS", "Published", "Affected · summary"]).map((t) => h("span", { text: t }))),
-      ex.items.map((c) => row(c, cvss)));
+      ex.items.map((c) => row(c, cvss, xp)));
     fill(more, ex.items.length < ex.total
       ? h("button", { type: "button", class: "btn", text: `Show more (${num(ex.total - ex.items.length)} left)`, onclick: () => runSearch(true) })
       : null);
@@ -319,7 +376,7 @@
   const cvssCell = (cls, label, score, sev) => h("span", { class: `cvx-sev ${cls}`, "data-l": label },
     score === null || score === undefined ? h("span", { class: "muted", title: `No ${label} score`, text: "—" }) : sevBadge(sev || "NONE", score));
 
-  function row(c, cvss) {
+  function row(c, cvss, xp) {
     const products = (c.products || []).join(", ");
     if (cvss) {
       return h("button", { type: "button", class: `cvx-row${c.kev ? " is-kev" : ""}`, onclick: () => openDetail(c.id),
@@ -329,6 +386,7 @@
         cvssCell("cvx-v4", "CVSS v4", c.cvss4, c.cvss4_sev),
         h("span", { class: "cvx-kev" }, c.kev ? h("span", { class: "cvd-pill danger", title: c.kev_ransomware ? "In CISA's Known Exploited Vulnerabilities catalog · known ransomware use" : "In CISA's Known Exploited Vulnerabilities catalog",
           text: c.kev_ransomware ? "Actively exploited · ransomware" : "Actively exploited" }) : null),
+        xp ? h("span", { class: "cvx-xp", "data-l": "Exploits" }, FW.exploits.cell(c.exploits)) : null,
         h("span", { class: "cvx-epss", "data-l": "EPSS", title: c.epss !== undefined ? "EPSS: chance of exploitation in the next 30 days (FIRST)" : `EPSS: ${NO_DATA.toLowerCase()}` },
           c.epss !== undefined && c.epss !== null ? pct(c.epss) : "—"),
         h("span", { class: "cvx-date muted", text: fmtDate(c.published) }),
@@ -484,14 +542,15 @@
         text: `${p.vendor_label} ${p.product_label}`, onclick: () => pickProduct(p) }))) : h("p", { class: "muted small", text: "No affected products listed yet." }));
 
     const cpes = cpeSection(c.cpes, pickProduct);
+    const ghsa = FW.ghsa ? FW.ghsa.forCve(c.ghsa, (id) => FW.research && FW.research.openGhsa(id)) : null;  // its GitHub advisories (ghsa.js)
 
     const chain = section("Weakness → attack pattern → technique",
       h("div", { class: "cvd-chain" },
         h("div", null, h("div", { class: "muted small", text: "Weakness (CWE)" }),
-          c.cwes.length ? c.cwes.map((w) => h("div", null, rsLink("cwe", Number(w.id), `CWE-${w.id}`, `https://cwe.mitre.org/data/definitions/${Number(w.id)}.html`), w.name ? ` ${w.name}` : "")) : h("div", { class: "muted", text: "—" })),
+          c.cwes.length ? c.cwes.map((w) => h("div", null, rsLink("cwe", Number(w.id), `CWE-${w.id}${w.name ? ` ${w.name}` : ""}`, `https://cwe.mitre.org/data/definitions/${Number(w.id)}.html`, "cvd-chainlink"))) : h("div", { class: "muted", text: "—" })),
         h("div", { class: "cvd-arrow", "aria-hidden": "true", text: "→" }),
         h("div", null, h("div", { class: "muted small", text: "Attack pattern (CAPEC)" }),
-          d.capec ? (c.chain.length ? dedupe(c.chain, "capec_id").map((x) => h("div", null, rsLink("capec", Number(x.capec_id), `CAPEC-${x.capec_id}`, `https://capec.mitre.org/data/definitions/${Number(x.capec_id)}.html`), ` ${x.capec_name} `, h("span", { class: "cvd-pill", title: "Derived: worked out through the weakness (CWE → CAPEC), not mapped by a person", text: "derived" })))
+          d.capec ? (c.chain.length ? dedupe(c.chain, "capec_id").map((x) => h("div", null, rsLink("capec", Number(x.capec_id), `CAPEC-${x.capec_id}${x.capec_name ? ` ${x.capec_name}` : ""}`, `https://capec.mitre.org/data/definitions/${Number(x.capec_id)}.html`, "cvd-chainlink"), " ", h("span", { class: "cvd-pill", title: "Derived: worked out through the weakness (CWE → CAPEC), not mapped by a person", text: "derived" })))
             : h("div", { class: "muted", text: "None linked" })) : h("div", { class: "muted", text: NO_DATA })),
         h("div", { class: "cvd-arrow", "aria-hidden": "true", text: "→" }),
         h("div", null, h("div", { class: "muted small", text: "ATT&CK technique" }),
@@ -499,7 +558,7 @@
             const techs = dedupe([...c.attack, ...c.chain.flatMap((x) => x.techniques)], "id");
             if (!d.attack && !d.capec) return h("div", { class: "muted", text: NO_DATA });
             if (!techs.length) return h("div", { class: "muted", text: "None mapped" });
-            return techs.map((t) => h("div", null, h("button", { type: "button", class: "link-btn", text: `${t.id} ${t.name}`, onclick: () => openTechnique(t.id) }),
+            return techs.map((t) => h("div", null, h("button", { type: "button", class: "link-btn cvd-chainlink", title: "Open the technique", text: `${t.id} ${t.name}`, onclick: () => openTechnique(t.id) }),
               t.confidence ? h("span", { class: "muted small", text: ` · ${t.confidence}` }) : null));
           })())),
       c.owasp.length ? h("div", { class: "chips" }, c.owasp.map((o) => h("span", { class: "kw", text: `OWASP ${o.code}:${o.edition} ${o.name}` }))) : null,
@@ -526,7 +585,8 @@
     const refs = c.refs.length ? h("details", { class: "cvd-sec cvd-refs" }, h("summary", { text: `References (${c.refs.length})` }),
       h("ul", { class: "small" }, c.refs.map((r) => h("li", null, link(r, r))))) : null;
 
-    return h("div", { class: `cvd${compact ? " compact" : ""}` }, head, cpes,
+    const xps = FW.exploits ? FW.exploits.section(c.exploits) : null;  // its Metasploit modules and Exploit-DB entries (exploits.js)
+    return h("div", { class: `cvd${compact ? " compact" : ""}` }, head, xps, ghsa, cpes,
       h("div", { class: "cvd-grid" }, h("div", { class: "cvd-col" }, scores, exploitation, env, chain), h("div", { class: "cvd-col" }, affected, actors, advisories, articles)), refs);
   }
 

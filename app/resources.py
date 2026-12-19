@@ -547,18 +547,36 @@ _STOP = {"and", "the", "for", "with", "security", "tools", "tool", "guides", "gu
          "your", "all", "learning", "practice", "sites", "site", "programs", "ads", "boards", "non", "cyber", "topic", "notes", "here",
          "what", "how", "best", "free", "online", "page", "home", "official", "docs", "documentation"}
 # your categories → the topic folder (path) they belong under
-CATEGORY_FOLDER = {
-    "offensive": "Offensive Security", "redteam": "Offensive Security", "maldev": "Offensive Security/Malware Development & Evasion",
-    "hardware": "Offensive Security/Hardware Hacking & Flipper", "defensive": "Defensive Security & SOC", "blueteam": "Defensive Security & SOC",
-    "purple": "Defensive Security & SOC", "dfir": "DFIR & Malware Analysis/Digital Forensics", "malware": "DFIR & Malware Analysis/Malware Analysis",
-    "cti": "Threat Intelligence & OSINT", "osint": "Threat Intelligence & OSINT/OSINT", "appsec": "Web & App Security",
-    "cloud": "Cloud Security & Platforms", "networking": "Networking", "linux": "Linux, Windows & Virtualisation/Linux",
-    "otics": "OT/ICS Security", "privacy": "Privacy, Identity & Encryption", "grc": "GRC, Frameworks & Standards",
-    "homelab": "Home Lab", "careers": "Learn & Practice/Careers & Roadmaps", "news": "Daily Check & News/News Sites",
-    "scripting": "Learn & Practice/Scripting & Coding", "coding": "Learn & Practice/Scripting & Coding",
+# Each value lists candidate paths, first one that exists wins: the general starter layout (what a fresh install uses). A missing path gives no points.
+LEARN_TOPS = ("Learn & Practice",)   # learning folders: training goes here too
+LEARN_TOP = LEARN_TOPS[0]
+CATEGORY_FOLDER: dict[str, tuple[str, ...]] = {
+    "offensive": ("Offensive Security",), "redteam": ("Offensive Security",),
+    "maldev": ("Offensive Security/Malware Development & Evasion",),
+    "hardware": ("Offensive Security/Hardware Hacking & Flipper",),
+    "defensive": ("Defensive Security & SOC",), "blueteam": ("Defensive Security & SOC",),
+    "purple": ("Defensive Security & SOC",), "dfir": ("DFIR & Malware Analysis/Digital Forensics",),
+    "malware": ("DFIR & Malware Analysis/Malware Analysis",),
+    "cti": ("Threat Intelligence & OSINT",), "osint": ("Threat Intelligence & OSINT/OSINT",),
+    "appsec": ("Web & App Security",), "cloud": ("Cloud Security & Platforms",), "networking": ("Networking",),
+    "linux": ("Linux, Windows & Virtualisation/Linux",), "otics": ("OT/ICS Security",),
+    "privacy": ("Privacy, Identity & Encryption",), "grc": ("GRC, Frameworks & Standards",),
+    "homelab": ("Home Lab",), "careers": ("Learn & Practice/Careers & Roadmaps",),
+    "news": ("Daily Check & News/News Sites",),
+    "scripting": ("Learn & Practice/Scripting & Coding",),
+    "coding": ("Learn & Practice/Scripting & Coding",),
 }
-KIND_FOLDER = {"ctf": "Learn & Practice/Wargames & CTFs", "labs": "Learn & Practice/Hands-on Platforms", "platform": "Learn & Practice/Hands-on Platforms",
-               "course": "Learn & Practice/Courses by Topic", "cheatsheet": "Learn & Practice/Cheat Sheets & Quick Reference"}
+KIND_FOLDER: dict[str, tuple[str, ...]] = {
+    "ctf": ("Learn & Practice/Wargames & CTFs",),
+    "labs": ("Learn & Practice/Hands-on Platforms",),
+    "platform": ("Learn & Practice/Hands-on Platforms",),
+    "course": (LEARN_TOP, "Learn & Practice/Courses by Topic"),
+    "cheatsheet": ("Learn & Practice/Cheat Sheets & Quick Reference",),
+}
+
+
+def _first_path(by_path: dict[str, int], options: tuple[str, ...]) -> int | None:
+    return next((by_path[p] for p in options if p in by_path), None)
 
 
 def _meta_tag(page: str, key: str) -> str:
@@ -616,7 +634,7 @@ def _folder_index(db) -> dict[str, Any]:
 def suggest_folders(db, title: str, url: str, kind: str, text: str, cat_keys: list[str], index: dict[str, Any] | None = None,
                     limit: int = 2) -> list[int]:
     """The best topic folders for a link, from: other links from the same website, words of a folder's name in the title /
-    description / address, its categories and its type (training goes under Learn & Practice too). [] when nothing fits."""
+    description / address, its categories and its type (training goes under the learning folder too). [] when nothing fits."""
     ix = index or _folder_index(db)
     paths, by_path = ix["paths"], ix["by_path"]
     words = _tokens(f"{title} {text} {urlsplit(url).path}")
@@ -634,18 +652,17 @@ def suggest_folders(db, title: str, url: str, kind: str, text: str, cat_keys: li
         hit = toks & words
         if hit:
             add(fid, 3 * len(hit) / max(len(toks), 1) + 0.3 * (len(paths[fid]) - 1))
-    tops = {by_path[CATEGORY_FOLDER[k]] for k in cat_keys if CATEGORY_FOLDER.get(k) in by_path}
-    for k in cat_keys:                                        # its categories: the mapped folder, and a nudge for its branch
-        fid = by_path.get(CATEGORY_FOLDER.get(k, ""))
+    tops = {f for f in (_first_path(by_path, CATEGORY_FOLDER.get(k, ())) for k in cat_keys) if f}
+    for fid in tops:                                          # its categories: the mapped folder, and a nudge for its branch
         add(fid, 3)
     for fid, p in paths.items():
         if any(p[:len(paths[t])] == paths[t] for t in tops) and fid not in tops:
             add(fid, 1) if fid in score else None
-    if kind in KIND_FOLDER:                                   # training: also under Learn & Practice
-        add(by_path.get(KIND_FOLDER[kind]), 3.5)
-    else:                                                     # not training: keep Learn & Practice for learning material
+    if kind in KIND_FOLDER:                                   # training: also under the learning folder
+        add(_first_path(by_path, KIND_FOLDER[kind]), 3.5)
+    else:                                                     # not training: keep the learning folder for learning material
         for fid, p in paths.items():
-            if p[0] == "Learn & Practice" and fid in score:
+            if p[0] in LEARN_TOPS and fid in score:
                 score[fid] -= 1.5
     for fid, p in paths.items():                              # personal folders only on a clear match
         if p[0] == "Personal & Business" and fid in score:

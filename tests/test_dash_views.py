@@ -261,3 +261,74 @@ def test_detail_articles_from_article_cves_once_filled(seeded):
     d = seeded.get("/api/v1/dash/cves/CVE-2026-1002").json()  # the article text names 1000, but the link table says 1002
     assert d["data"]["article_cves"] and d["article_total"] == 1 and d["articles"][0]["id"] == aid
     assert seeded.get("/api/v1/dash/cves/CVE-2026-1000").json()["article_total"] == 0
+
+
+# ============================================================================ type-ahead filters and public exploits
+def _reset_lookups():
+    from app import cve_exploits, cve_lookup
+
+    cve_lookup._cache.clear()
+    cve_exploits._flag.update(at=float("-inf"), on=False)
+
+
+def test_lookups_need_login_and_validate(client):
+    for path in ("/api/v1/dash/cves/lookup/cwes", "/api/v1/dash/cves/lookup/vendors", "/api/v1/dash/cves/lookup/products"):
+        assert client.get(path).status_code == 401, path
+
+
+def test_cwe_vendor_product_lookups(seeded):
+    c = seeded
+    _reset_lookups()
+    from app.db import get_db
+
+    with get_db() as db:
+        db.execute("INSERT OR REPLACE INTO cwe_entries (id, name, details) VALUES (79, 'Improper Neutralization of Input During Web Page Generation', ?)",
+                   (json.dumps({"alternate_terms": [{"term": "Cross-site Scripting"}, {"term": "XSS"}]}),))
+        db.execute("INSERT OR REPLACE INTO cwe_entries (id, name) VALUES (1333, 'Inefficient Regular Expression Complexity')")  # on no CVE
+    cw = lambda q: c.get("/api/v1/dash/cves/lookup/cwes", params={"q": q}).json()["items"]  # noqa: E731
+    assert cw("79")[0] == {"id": 79, "name": "Improper Neutralization of Input During Web Page Generation", "aka": "Cross-site Scripting", "n": 1}
+    assert cw("CWE-79")[0]["id"] == 79 and cw("xss")[0]["id"] == 79 and cw("cross site")[0]["id"] == 79  # number, MITRE term, words
+    assert cw("1333")[0] == {"id": 1333, "name": "Inefficient Regular Expression Complexity", "aka": "", "n": 0}  # every CWE, not only those in use
+    assert cw("%_") == [] and cw("zzzz") == []
+    assert c.get("/api/v1/dash/cves", params={"cwe": 79}).json()["total"] == 1
+    v = c.get("/api/v1/dash/cves/lookup/vendors", params={"q": "tinet"}).json()["items"]  # any part of the name
+    assert v == [{"key": "fortinet", "label": "Fortinet", "n": 2}]
+    p = c.get("/api/v1/dash/cves/lookup/products", params={"q": "manager", "vendor": "fortinet"}).json()["items"]
+    assert [x["key"] for x in p] == ["fortimanager"] and p[0]["vendor_label"] == "Fortinet"
+    assert [x["key"] for x in c.get("/api/v1/dash/cves/lookup/products", params={"vendor": "fortinet"}).json()["items"]] == ["fortimanager", "fortios"] or \
+        {x["key"] for x in c.get("/api/v1/dash/cves/lookup/products", params={"vendor": "fortinet"}).json()["items"]} == {"fortimanager", "fortios"}
+    assert c.get("/api/v1/dash/cves/lookup/products", params={"q": "simatic"}).json()["items"][0]["vendor_key"] == "siemens"  # any vendor
+    assert c.get("/api/v1/dash/cves", params={"vendor": "fortinet", "product": "fortios"}).json()["total"] == 1
+    for bad in ({"q": "a" * 81}, {"q": "x\ny"}):
+        assert c.get("/api/v1/dash/cves/lookup/cwes", params=bad).status_code == 422
+    assert c.get("/api/v1/dash/cves/lookup/products", params={"vendor": "Forti Net"}).status_code == 422
+    assert c.get("/api/v1/dash/cves/facets").json()["data"]["lookup"] is True
+
+
+def test_public_exploits_once_the_table_lands(seeded):
+    c = seeded
+    _reset_lookups()
+    r = c.get("/api/v1/dash/cves", params={"exploit": "any"}).json()
+    assert r["total"] == 0 and r["ignored"] == [] and r["data"]["exploits"] is True  # the table is there, still empty
+    assert c.get("/api/v1/dash/cves/CVE-2026-1000").json()["exploits"] == {"msf": [], "edb": [], "msf_total": 0, "edb_total": 0}
+    from app.db import get_db
+
+    with get_db() as db:
+        db.executemany("INSERT INTO cve_exploits VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+            ("CVE-2026-1000", "msf", "exploit/linux/http/fortios_rce", "FortiOS <img src=x onerror=1> RCE", "exploit", "linux", 600, None, NOW - DAY,
+             "https://www.rapid7.com/db/modules/exploit/linux/http/fortios_rce/", "javascript:alert(1)"),
+            ("CVE-2026-1000", "msf", "auxiliary/scanner/http/fortios_check", "FortiOS check", "auxiliary", "", 300, None, NOW - DAY, "", ""),
+            ("CVE-2026-1000", "edb", "51234", "FortiOS 7.2 - RCE", "remote", "hardware", None, 1, NOW - 2 * DAY, "https://www.exploit-db.com/exploits/51234", ""),
+            ("CVE-2026-1001", "edb", "51235", "FortiManager XSS", "webapps", "php", None, 0, NOW, "https://www.exploit-db.com/exploits/51235", "")])
+    _reset_lookups()
+    ids = lambda **kw: {i["id"] for i in c.get("/api/v1/dash/cves", params=kw).json()["items"]}  # noqa: E731
+    assert ids(exploit="any") == {"CVE-2026-1000", "CVE-2026-1001"} and ids(exploit="msf") == {"CVE-2026-1000"}
+    assert ids(exploit="edb") == {"CVE-2026-1000", "CVE-2026-1001"} and ids(exploit="both") == {"CVE-2026-1000"}
+    rows = {i["id"]: i["exploits"] for i in c.get("/api/v1/dash/cves").json()["items"]}
+    assert rows["CVE-2026-1000"] == {"msf": 2, "msf_rank": "Excellent", "edb": 1, "edb_verified": 1}
+    assert rows["CVE-2026-1002"] == {"msf": 0, "msf_rank": "", "edb": 0, "edb_verified": 0}
+    x = c.get("/api/v1/dash/cves/CVE-2026-1000").json()["exploits"]
+    assert x["msf_total"] == 2 and x["msf"][0]["rank"] == "Excellent" and x["msf"][0]["title"] == "FortiOS <img src=x onerror=1> RCE"  # text, as stored
+    assert x["edb"][0] == {"ref": "51234", "title": "FortiOS 7.2 - RCE", "kind": "remote", "platform": "hardware", "published": NOW - 2 * DAY,
+                           "url": "https://www.exploit-db.com/exploits/51234", "source_url": "", "verified": True}
+    assert c.get("/api/v1/dash/cves", params={"exploit": "metasploit"}).status_code == 422

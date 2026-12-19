@@ -527,12 +527,18 @@ a.chip.cve-link { text-decoration: none; --chip: #64748b; border-radius: 5px; }
   padding: 5px 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); color: var(--accent); font-weight: 600; font-size: .9em; cursor: pointer; }
 .nav-current:hover { background: var(--hover); }
 .nav-current:empty { display: none; }
-.app-nav { position: fixed; top: var(--top-h, 54px); bottom: 0; left: 0; z-index: 60; width: min(260px, 82vw); overflow-y: auto; overscroll-behavior: contain;
-  padding: 12px 10px; background: var(--panel); border-right: 1px solid var(--border); box-shadow: var(--shadow);
-  transform: translateX(-105%); visibility: hidden; transition: transform .18s ease, visibility 0s linear .18s; }
-.app.nav-open .app-nav { transform: none; visibility: visible; transition: transform .18s ease; }
+/* 2026-12-16: the tabs are always on screen as an icon rail at the left; ☰ (or t) widens it to show the names */
+:root { --rail-w: 56px; }
+@media (max-width: 560px) { :root { --rail-w: 46px; } }
+.app { padding-left: var(--rail-w); }
+.app > .topbar { margin-left: calc(-1 * var(--rail-w)); }
+.app-nav { position: fixed; top: var(--top-h, 54px); bottom: 0; left: 0; z-index: 60; width: var(--rail-w); overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior: contain; scrollbar-width: none; padding: 8px 5px; background: var(--panel); border-right: 1px solid var(--border);
+  transition: width .18s ease, box-shadow .18s ease; }
+.app-nav::-webkit-scrollbar { display: none; }
+.app.nav-open .app-nav { width: min(260px, 82vw); padding: 8px 10px; box-shadow: var(--shadow); }
 .app-nav-scrim { position: fixed; inset: var(--top-h, 54px) 0 0 0; z-index: 59; background: rgba(0, 0, 0, .35); }
-@media (prefers-reduced-motion: reduce) { .app-nav, .app.nav-open .app-nav { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .app-nav, .app.nav-open .app-nav, .app { transition: none; } }
 /* the tabs as a column: icon + name, the open one marked like a selected row */
 .app-nav .mode-switch { display: flex; flex-direction: column; gap: 4px; margin: 0; border: 0; border-radius: 0; overflow: visible; }
 .app-nav .mode-switch button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 42px; padding: 9px 12px; text-align: left;
@@ -543,6 +549,13 @@ a.chip.cve-link { text-decoration: none; --chip: #64748b; border-radius: 5px; }
 .app-nav .mode-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .app-nav .mode-switch button[aria-pressed="true"] { background: var(--selected); border-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--accent); font-weight: 600;
   box-shadow: inset 3px 0 0 var(--accent); }
+/* the rail (menu not open): icons only, centred; the names stay readable for screen readers and in each tooltip */
+.app:not(.nav-open) .app-nav .mode-switch button { justify-content: center; gap: 0; padding: 9px 0; font-size: 1.1em; }
+.app:not(.nav-open) .app-nav .mode-switch button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 560px) { .app:not(.nav-open) .app-nav .mode-switch button { min-height: 40px; font-size: 1em; } }
+/* fixed panels that start at the left edge start after the rail */
+.pod-dock { left: var(--rail-w); }
+@media (max-width: 860px) { .sidebar { left: var(--rail-w); width: min(300px, calc(85vw - var(--rail-w))); } }
 /* phones: the open tab's name shrinks to its icon so the search box keeps its room */
 @media (max-width: 560px) {
   .nav-current { padding: 5px 9px; font-size: 1em; }

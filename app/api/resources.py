@@ -5,12 +5,14 @@ outbound request (titles come from bookmarks or the address)."""
 
 from __future__ import annotations
 
+import json
+import time
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import Field, StringConstraints
 
-from app import github, resources
+from app import github, resources, resources_io
 from app.api.common import Color, StrictModel, conflict, not_found
 from app.config import get_settings
 from app.db import get_db, now, placeholders
@@ -322,6 +324,58 @@ def import_bookmarks(body: ImportIn, principal: Principal = Depends(require_writ
     out["found"] = len(items) + left_out
     out["left_out"] = left_out
     out.pop("results", None)
+    return out
+
+
+@router.get("/export", dependencies=[Depends(rate_limit("resources_export", 10))])
+def export(fmt: Literal["json", "html"] = Query("json", alias="format"), repos: bool = True,
+           principal: Principal = Depends(require_read)) -> Response:
+    """⤓ The whole library as a file: JSON (lossless, for ⤒ Import into another Eye of Sauron) or browser bookmarks HTML."""
+    with get_db() as db:
+        if fmt == "json":
+            data = resources_io.build_export(db, include_repos=repos)
+            body, media, ext = json.dumps(data, ensure_ascii=False, indent=1), "application/json", "json"
+            counts = data["counts"]
+        else:
+            body, media, ext = resources_io.build_bookmarks(db, include_repos=repos), "text/html", "html"
+            counts = {}
+    audit("resources_exported", principal, format=fmt, with_repos=repos, **counts)
+    name = f"eos-resources-{time.strftime('%Y-%m-%d')}.{ext}"
+    return Response(content=body.encode("utf-8"), media_type=f"{media}; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store",
+                             "X-Content-Type-Options": "nosniff"})
+
+
+class ImportFileIn(StrictModel):
+    content: Annotated[str, StringConstraints(min_length=2, max_length=resources_io.MAX_FILE_BYTES)]
+    preview: bool = True         # only count what would be added (nothing is saved)
+    include_repos: bool = True
+    skip_folders: Annotated[list[Annotated[list[Annotated[str, StringConstraints(max_length=120)]], Field(min_length=1, max_length=12)]],
+                            Field(max_length=2000)] = []
+
+
+_IMPORT_LIMIT = rate_limit("resources_import", 6)   # the real import: 6 a minute; previews (unticking folders) 60
+
+
+@router.post("/import-file", dependencies=[Depends(rate_limit("resources_import_preview", 60))])
+def import_file(body: ImportFileIn, principal: Principal = Depends(require_write)) -> dict:
+    """⤒ Merge an Eye of Sauron Resources export (JSON) into this library: preview first, then import. Never deletes or
+    overwrites - missing folders are made, duplicates only get the file's folders, new repos are queued for the Repos sync."""
+    try:
+        data = resources_io.parse_export(body.content)
+    except resources_io.ResourceFileError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    with get_db() as db:
+        if body.preview:
+            return resources_io.preview(db, data, body.include_repos, body.skip_folders)
+        _IMPORT_LIMIT(principal)
+        try:
+            out = resources_io.apply(db, data, body.include_repos, body.skip_folders)
+        except resources_io.ResourceFileError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+    audit("resources_import_file", principal, **{k: v for k, v in out.items() if isinstance(v, int)})
+    if out["repos_added"]:
+        github.repo_sync.maybe_start()
     return out
 
 

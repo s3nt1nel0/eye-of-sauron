@@ -9,7 +9,8 @@ import sqlite3
 from html.parser import HTMLParser
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
+from starlette.concurrency import run_in_threadpool
 from pydantic import Field, StrictBool, StringConstraints, model_validator
 
 from app import app_settings, sources, topics
@@ -35,9 +36,14 @@ LENGTHS = {  # fixed SQL fragments selected by an enum, never user text
     "medium": "AND v.duration_s > 180 AND v.duration_s <= 1200",
     "long": "AND v.duration_s > 1200",
 }
-STATES = {"all": "", "unwatched": "AND a.is_read = 0", "watched": "AND a.is_read = 1", "starred": "AND a.is_starred = 1"}
+# ⏸ In progress: the rule shared with 🎙 Podcasts (app/db.py, media_progress)
+IN_PROGRESS = ("EXISTS (SELECT 1 FROM media_progress p WHERE p.article_id = a.id AND p.position_s >= 10 "
+               "AND (p.duration_s IS NULL OR p.position_s < p.duration_s - 30))")
+STATES = {"all": "", "unwatched": "AND a.is_read = 0", "watched": "AND a.is_read = 1", "starred": "AND a.is_starred = 1",
+          "progress": f"AND a.is_read = 0 AND {IN_PROGRESS}"}
 VIDEO_COLUMNS = ("a.id, a.title, a.url, a.sort_ts AS published, a.is_read, a.is_starred, a.feed_id, f.title AS feed_title, "
-                 "v.video_id, v.channel_id, v.channel_title, v.thumbnail, v.duration_s, v.views")
+                 "v.video_id, v.channel_id, v.channel_title, v.thumbnail, v.duration_s, v.views, "
+                 "(SELECT p.position_s FROM media_progress p WHERE p.article_id = a.id) AS progress_s")
 
 
 def _video_filters(feed_id: int | None, topic_id: int | None, q: str | None, length: str, state: str) -> tuple[str, list]:
@@ -154,7 +160,7 @@ def videos(
     q: Annotated[str | None, Query(max_length=200)] = None,
     sort: Literal["added", "added_oldest", "newest", "oldest", "views", "longest", "shortest"] = "newest",
     length: Literal["any", "short", "medium", "long"] = "any",
-    state: Literal["all", "unwatched", "watched", "starred"] = "all",
+    state: Literal["all", "unwatched", "watched", "starred", "progress"] = "all",
     limit: int = Query(60, ge=1, le=200),
     offset: int = Query(0, ge=0, le=100_000),
     entity_id: int | None = Query(None, ge=1, le=2**31 - 1),   # only items that mention this watchlist entity…
@@ -188,7 +194,7 @@ def shelves(
     q: Annotated[str | None, Query(max_length=200)] = None,
     sort: Literal["added", "added_oldest", "newest", "oldest", "views", "longest", "shortest"] = "newest",
     length: Literal["any", "short", "medium", "long"] = "any",
-    state: Literal["all", "unwatched", "watched", "starred"] = "all",
+    state: Literal["all", "unwatched", "watched", "starred", "progress"] = "all",
     per: int = Query(12, ge=1, le=48),
     since: int | None = Query(None, ge=0, le=2**40),
     until: int | None = Query(None, ge=0, le=2**40),
@@ -244,6 +250,35 @@ def shelves(
     return {"shelves": out, "other": {"total": other_total, "items": other}}
 
 
+class ProgressIn(StrictModel):
+    position_s: int = Field(ge=0, le=10**6)                 # where you are in the video (seconds)
+    duration_s: int | None = Field(default=None, ge=1, le=10**6)
+
+
+@router.put("/library/videos/{article_id}/progress", dependencies=[Depends(rate_limit("media_progress", 240))])
+def save_progress(article_id: Annotated[int, Path(ge=1, le=2**62)], body: ProgressIn,
+                  _: Principal = Depends(require_write)) -> dict:
+    """⏸ Where you stopped in a video (the in-app player sends it every ~15 s, on pause and on close). Reaching the
+    last 30 seconds marks the video ✓ watched; the position is kept, so un-marking it resumes there."""
+    with get_db() as db:
+        row = db.execute("SELECT v.duration_s, a.is_read FROM videos v JOIN articles a ON a.id = v.article_id "
+                         "WHERE a.id = ?", (article_id,)).fetchone()
+        if row is None:
+            raise not_found("Video")
+        duration = body.duration_s or row["duration_s"]
+        position = min(body.position_s, duration) if duration else body.position_s
+        db.execute("INSERT INTO media_progress (article_id, position_s, duration_s, updated_at) VALUES (?, ?, ?, ?) "
+                   "ON CONFLICT(article_id) DO UPDATE SET position_s = excluded.position_s, "
+                   "duration_s = COALESCE(excluded.duration_s, duration_s), updated_at = excluded.updated_at",
+                   (article_id, position, duration, now()))
+        if body.duration_s and row["duration_s"] is None:
+            db.execute("UPDATE videos SET duration_s = ? WHERE article_id = ?", (body.duration_s, article_id))
+        finished = bool(duration) and position >= duration - 30
+        if finished and not row["is_read"]:
+            db.execute("UPDATE articles SET is_read = 1 WHERE id = ?", (article_id,))
+    return {"position_s": position, "duration_s": duration, "finished": finished}
+
+
 class AddVideoIn(StrictModel):
     url: Annotated[str, StringConstraints(min_length=5, max_length=500)]
 
@@ -295,7 +330,7 @@ def topic_counts(
     channels: ChannelKeys | None = None,
     q: Annotated[str | None, Query(max_length=200)] = None,
     length: Literal["any", "short", "medium", "long"] = "any",
-    state: Literal["all", "unwatched", "watched", "starred"] = "all",
+    state: Literal["all", "unwatched", "watched", "starred", "progress"] = "all",
     entity_id: int | None = Query(None, ge=1, le=2**31 - 1),   # only items that mention this watchlist entity…
     days: int = 0,                                              # …in the last n days (0 = any time)
     related_to: int | None = Query(None, ge=1, le=2**31 - 1),  # only items related to this article (see app/related.py)
@@ -800,6 +835,85 @@ def video_description(article_id: Annotated[int, Path(ge=1, le=2**62)], _: Princ
     if row is None:
         raise not_found("Video")
     return {"id": row["id"], "title": row["title"] or "", "description": _description_text(row["content_html"], row["text_content"])}
+
+
+# ============================================================================ ⤓ export / ⤒ import
+@router.get("/library/export", dependencies=[Depends(rate_limit("library_export", 20))])
+def export_library(_: Principal = Depends(require_read)) -> Response:
+    """Your video library as OPML: followed channels and playlists, plus groups, ★ / ✓ marks, channel groups,
+    favourites and your own topics (see app/video_transfer.py)."""
+    import time as _time
+
+    from app import video_transfer
+
+    with get_db() as db:
+        data = video_transfer.export_videos(db)
+    name = f"eye-of-sauron-videos-{_time.strftime('%Y-%m-%d')}.opml"
+    return Response(content=data, media_type="text/x-opml; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+async def _capped_body(request: Request, cap: int) -> bytes:
+    """The request body, refused (413) as soon as it passes ``cap`` bytes - never read whole first."""
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > cap:
+        raise HTTPException(status_code=413, detail="File too large")
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > cap:
+            raise HTTPException(status_code=413, detail="File too large")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+@router.post("/library/import", dependencies=[Depends(rate_limit("library_import", 10))])
+async def import_library(request: Request, apply: bool = False, load_history: bool = False,
+                         principal: Principal = Depends(require_write)) -> dict:
+    """Body: an exported videos OPML (or any OPML with YouTube channels). apply=false = preview (nothing is kept);
+    apply=true merges it. load_history=true also downloads each NEW channel's older videos (needs a YouTube key)."""
+    from app.config import get_settings
+    from app import video_transfer
+
+    data = await _capped_body(request, get_settings().max_opml_bytes)
+    if not data:
+        raise HTTPException(status_code=422, detail="Choose a file to import")
+
+    def _run() -> dict:
+        with get_db() as db:
+            res = video_transfer.import_videos(db, data, apply=apply)
+            if apply and res.get("_new_video_ids"):
+                from app.history import _post_process  # tags, entities and rules for the recreated videos
+
+                _post_process(db, res["_new_video_ids"])
+            return res
+
+    try:
+        res = await run_in_threadpool(_run)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    new_feeds = res.pop("_new_feed_ids", [])
+    res.pop("_new_video_ids", None)
+    new_topics = res.pop("_new_topic_ids", [])
+    res["has_key"] = bool(sources.yt_key())
+    res["loading"] = res["busy"] = False
+    if apply:
+        for tid in new_topics:
+            topics.reclassifier.start(tid)
+        if load_history and new_feeds and res["has_key"]:
+            from app import history
+
+            res["loading"] = history.backfill_job.start(history.backfill_many, new_feeds, {
+                "max_pages": history.MAX_BACKFILL_PAGES, "method": "auto", "since_days": None, "whole_playlists": True})
+            res["busy"] = not res["loading"]
+        if new_feeds:
+            from app.scheduler import scheduler
+
+            scheduler.wake()  # fetch the new channels' latest videos now
+        audit("videos_imported", principal, feeds=len(new_feeds), videos=res["videos_new"], groups=res["groups_new"],
+              load_history=bool(load_history))
+    res["applied"] = bool(apply)
+    return res
 
 
 @router.delete("/library/videos/{article_id}")

@@ -151,8 +151,8 @@
 
   // ===================================================================== sources (CVE List, EPSS, CAPEC, CTID, CISA advisories)
   const SOURCE_NAMES = { cvelist: "CVE List (changes)", "cvelist-backfill": "CVE List (full download)", nvd: "NVD", kev: "CISA KEV",
-    cwe: "MITRE CWE", epss: "FIRST EPSS", capec: "MITRE CAPEC", ctid: "CTID ATT&CK mappings", attack: "MITRE ATT&CK", "advisories:CISA": "CISA advisories", d3fend: "MITRE D3FEND", ghsa: "GitHub Advisory Database", "cpe-refill": "CPE refill (one time)" };
-  const RUNNABLE = { cvelist: "cvelist", epss: "epss", capec: "capec", ctid: "ctid", "advisories:CISA": "advisories", d3fend: "d3fend", ghsa: "ghsa" };
+    cwe: "MITRE CWE", epss: "FIRST EPSS", capec: "MITRE CAPEC", ctid: "CTID ATT&CK mappings", attack: "MITRE ATT&CK", "advisories:CISA": "CISA advisories", d3fend: "MITRE D3FEND", ghsa: "GitHub Advisory Database", "cpe-refill": "CPE refill (one time)", msf: "Metasploit Framework", edb: "Exploit-DB" };
+  const RUNNABLE = { cvelist: "cvelist", epss: "epss", capec: "capec", ctid: "ctid", "advisories:CISA": "advisories", d3fend: "d3fend", ghsa: "ghsa", msf: "msf", edb: "edb" };
   /** "Reviewed: npm 8,279 · pip 7,019 …" per advisory type, from /cves/sources ghsa_ecosystems. */
   const ghsaEcosystems = (rows) => ["reviewed", "malware"].map((t) => {
     const list = (rows || []).filter((r) => r.type === t).slice(0, 12);
@@ -178,6 +178,8 @@
             h("td", null, SOURCE_NAMES[r.source] || r.source,
               r.source === "d3fend" && st.d3fend_note ? h("div", { class: "muted small", text: st.d3fend_note }) : null,
               r.source === "ghsa" && st.ghsa_note ? h("div", { class: "muted small", text: `${st.ghsa_note} · CC-BY 4.0` }) : null,
+              r.source === "msf" && st.msf_note ? h("div", { class: "muted small", text: `${st.msf_note} · Rapid7, BSD-3-Clause · list only` }) : null,
+              r.source === "edb" && st.edb_note ? h("div", { class: "muted small", text: `${st.edb_note} · OffSec · list only` }) : null,
               r.source === "ghsa" ? ghsaEcosystems(st.ghsa_ecosystems).map((t) => h("div", { class: "muted small", text: t })) : null),
             h("td", { text: r.finished_at ? relTime(r.finished_at) : "running…" }),
             h("td", { class: r.ok ? "" : "error", text: r.finished_at ? (r.ok ? `✓ ${(r.items || 0).toLocaleString()} items` : `✗ ${r.error || "failed"}`) : "…",
